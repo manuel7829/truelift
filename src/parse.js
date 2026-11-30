@@ -204,7 +204,9 @@ export function finalize(raws) {
   const skills = new Set(), mcp = new Set();
   const events = [];
   list.forEach((x, src) => {
-    for (const k of ['prompts', 'toolCalls', 'toolErrors', 'testRuns', 'testFails', 'testMasked', 'builds', 'parseErrors']) s[k] += x[k];
+    // Prompts come from the human, i.e. the main file only (subagent/reviewer files get injected prompts).
+    if (x === main) s.prompts += x.prompts;
+    for (const k of ['toolCalls', 'toolErrors', 'testRuns', 'testFails', 'testMasked', 'builds', 'parseErrors']) s[k] += x[k];
     for (const k of Object.keys(s.tokens)) s.tokens[k] += x.tokens[k];
     for (const [m, u] of Object.entries(x.models)) {
       const t = (s.models[m] ||= emptyUsage());

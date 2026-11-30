@@ -22,7 +22,8 @@ function commandString(args) {
 
 function exitCodeOf(output) {
   if (typeof output !== 'string') output = output == null ? '' : JSON.stringify(output);
-  let m = output.match(/Process exited with code (-?\d+)/) || output.match(/Exit code: (-?\d+)/);
+  let m = output.match(/Process exited with code (-?\d+)/) || output.match(/Exit code: (-?\d+)/)
+    || output.match(/"?exit_?code"?\s*[:=]\s*(-?\d+)/i) || output.match(/\bexit(?:ed)?(?: with)?(?: code| status)?[:=]?\s+(-?\d+)\b/i);
   if (m) return { code: Number(m[1]), text: output };
   // Older format: output was a JSON string {"output": "...", "metadata": {"exit_code": N}}
   try {
@@ -47,11 +48,40 @@ export function customExecCommands(input) {
   const s = String(input ?? '').trim();
   if (!s) return [];
   try { const j = JSON.parse(s); const c = commandString(j); if (c) return [c]; } catch { /* not JSON */ }
+  const STR = String.raw`(["'\x60])((?:\\.|(?!\1)[\s\S])*?)\1`;
+  const unq = (x) => x.replace(/\\(["'\x60\\])/g, '$1').replace(/\\n/g, '\n');
   const found = [];
-  for (const m of s.matchAll(/\b(?:cmd|command)\s*:\s*(["'`])((?:\\.|(?!\1).)*)\1/gs)) found.push(m[2].replace(/\\(["'`\\])/g, '$1'));
+  // { cmd: "npm test" } / { command: ["bash","-lc","npm test"] }
+  for (const m of s.matchAll(new RegExp(String.raw`\b(?:cmd|command|script)\s*:\s*` + STR, 'g'))) found.push(unq(m[2]));
+  for (const m of s.matchAll(/\b(?:cmd|command)\s*:\s*\[([^\]]*)\]/g)) {
+    const parts = [...m[1].matchAll(/(["'`])((?:\\.|(?!\1).)*)\1/g)].map((x) => unq(x[2]));
+    if (parts.length) found.push(commandString({ command: parts }));
+  }
+  // exec("npm test"), shell(`pytest`), run('...'), $`...` (zx), sh("...")
+  if (!found.length) {
+    for (const m of s.matchAll(new RegExp(String.raw`(?:\b(?:exec|exec_command|execCommand|shell|run|sh|bash|spawn|system|powershell)\s*\(\s*|\$)` + STR, 'g'))) found.push(unq(m[2]));
+  }
   if (found.length) return found;
-  if (/\b(await|const|let|function|=>)\b|tools\./.test(s)) return []; // JS without a recognisable command
+  if (/\b(await|const|let|var|function|return)\b|=>|tools\./.test(s)) return []; // JS without a recognisable command
   return [s];
+}
+
+// Structure only: identifiers called and object keys, every literal replaced. Used by `doctor`.
+export function skeletonOfExecInput(input) {
+  const s = String(input ?? '');
+  const calls = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g)].map((m) => m[1]))].slice(0, 6);
+  const keys = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*)\s*:/g)].map((m) => m[1]))].slice(0, 6);
+  const tpl = /\$`/.test(s) ? ' $`' : '';
+  return `calls[${calls.join(',')}] keys[${keys.join(',')}]${tpl}`.slice(0, 160);
+}
+
+// Structure only: the line mentioning exit/status with words and numbers masked except a few keywords.
+export function skeletonOfExitLine(output) {
+  const o = typeof output === 'string' ? output : JSON.stringify(output ?? '');
+  const line = o.split('\n').find((l) => /exit|status/i.test(l));
+  if (!line) return 'none';
+  const keep = /^(exit|exited|code|status|process|with|wall|time|output|exit_code|chunk|id|seconds|session|running|returned|failed|success)$/i;
+  return line.slice(0, 80).replace(/[A-Za-z_]+/g, (w) => (keep.test(w) ? w : 'x')).replace(/\d+/g, '0');
 }
 
 export function shapeOfExecInput(input) {

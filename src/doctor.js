@@ -1,4 +1,4 @@
-import { shapeOfExecInput, exitShape } from './adapters/codex.js';
+import { shapeOfExecInput, exitShape, skeletonOfExecInput, skeletonOfExitLine } from './adapters/codex.js';
 // `truelift doctor`: explains what TrueLift finds on this machine. Prints structure only, never content.
 import fs from 'node:fs';
 import { readText } from './readfile.js';
@@ -57,6 +57,7 @@ export function doctor() {
     const errors = [];
     const groups = new Set();
     let subFiles = 0;
+    const skel = { input: {}, exit: {} };
     const byModel = {}; // per main model + read path: what was detected (counts only)
     for (const f of all) {
       try {
@@ -71,6 +72,17 @@ export function doctor() {
         const m = (byModel[key] ||= { files: 0, prompts: 0, toolCalls: 0, edits: 0, tests: 0, builds: 0, commits: 0, claims: 0, verdicts: {} });
         m.files++; m.prompts += r.prompts; m.toolCalls += r.toolCalls;
         for (const ev of r.events) { if (ev.t === 'edit') m.edits++; else if (ev.t === 'test') m.tests++; else if (ev.t === 'build') m.builds++; else if (ev.t === 'commit' || ev.t === 'push') m.commits++; }
+        if (r.format && r.format.path === 'custom-exec' && name.startsWith('Codex')) {
+          for (const line of readText(f).split('\n')) {
+            if (!line.includes('custom_tool_call')) continue;
+            let o; try { o = JSON.parse(line); } catch { continue; }
+            const pl = o && o.payload;
+            if (!pl) continue;
+            const b = (t, k) => { t[k] = (t[k] || 0) + 1; };
+            if (pl.type === 'custom_tool_call' && pl.name === 'exec') b(skel.input, `${shapeOfExecInput(pl.input)} ${skeletonOfExecInput(pl.input)}`);
+            if (pl.type === 'custom_tool_call_output') b(skel.exit, skeletonOfExitLine(pl.output));
+          }
+        }
         const s = finalize([r]);
         for (const c of s.claims) { m.claims++; m.verdicts[c.verdict] = (m.verdicts[c.verdict] || 0) + 1; }
       } catch (e) { if (errors.length < 3) errors.push(`${path.basename(f)}: ${e.message}`); }
@@ -80,6 +92,13 @@ export function doctor() {
     log(`  sessions after joining subagent files: ${groups.size} (subagent files: ${subFiles})`);
     const rows = Object.entries(byModel).sort((a, b) => b[1].files - a[1].files);
     if (rows.length) log('  per model [how commands were read]: files | prompts | tool calls | edits | tests | builds | commits | claims -> verdicts');
+    const top = (t) => Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    if (Object.keys(skel.input).length) {
+      log('  exec input skeletons (custom-exec files, literals removed):');
+      for (const [k, n] of top(skel.input)) log(`    ${n}x ${k}`);
+      log('  exec output exit-line skeletons (words/numbers masked):');
+      for (const [k, n] of top(skel.exit)) log(`    ${n}x ${k}`);
+    }
     for (const [k, m] of rows) log(`    ${k.padEnd(34)} ${m.files} | ${m.prompts} | ${m.toolCalls} | ${m.edits} | ${m.tests} | ${m.builds} | ${m.commits} | ${m.claims} -> ${JSON.stringify(m.verdicts)}`);
     if (all.length) {
       // Newest file by name (Codex names contain the date); fall back to last listed.

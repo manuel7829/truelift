@@ -222,3 +222,9 @@ test('codex: windows shell wrappers are unwrapped; FileChange items count as edi
   assert.equal(s.prompts, 1);
   assert.equal(verdicts(s).done, 'unbacked');
 });
+
+test('prompts come from the main file only (reviewer/subagent files have injected prompts)', () => {
+  const main = parseCodex(codexSession('cccccccc-0000-0000-0000-000000000001', { testOutput: 'Process exited with code 0' }));
+  const sub = { ...parseCodex(codexSession('cccccccc-0000-0000-0000-000000000002', { testOutput: 'Process exited with code 0' })), parentId: main.sessionId, sidechainOnly: true, prompts: 50 };
+  assert.equal(finalize([main, sub]).prompts, main.prompts);
+});
