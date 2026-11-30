@@ -427,3 +427,24 @@ test('review 3: claim false positives and misses', async () => {
   for (const t of ['Refactor done.', 'The feature is complete.', 'Typecheck passes and the app builds.', 'Die Implementierung ist abgeschlossen.', 'Der Fix ist drin.',
     'Das Skript läuft ohne Fehler durch.', 'Ich habe einen Commit erstellt.', 'Der Endpoint ist jetzt implementiert.']) assert.ok(d(t).length, t);
 });
+
+// ---- Findings from the final verification ----
+test('final: exec JSON keys are allowlisted in doctor; function_call + item_completed count once; exit-preserving tails', async () => {
+  const { shapeOfExecInput } = await import('../src/adapters/codex.js');
+  assert.doesNotMatch(shapeOfExecInput('{"cmd":"x","zebrasecret":1}'), /zebrasecret/);
+  const s = finalize([parseCodex(codexExecSession('afafafaf-0000-0000-0000-000000000001', [
+    ['response_item', { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: 'npm test' }), call_id: 'c1' }],
+    ['response_item', { type: 'function_call_output', call_id: 'c1', output: 'Process exited with code 0' }],
+    ['event_msg', { type: 'item_completed', item: { type: 'CommandExecution', id: 'c1', command: 'npm test', exit_code: 0, aggregated_output: 'ok' } }],
+  ]))]);
+  assert.equal(s.testRuns, 1);
+  const { classifyCommand } = await import('../src/parse.js');
+  assert.equal(classifyCommand('pytest || exit 1')[0].masked, false);
+  assert.equal(classifyCommand('pytest; exit 0')[0].masked, true);
+});
+
+test('final: claim edge cases', async () => {
+  const { detectClaims: d } = await import('../src/claims.js');
+  for (const [t, w] of [["It's committed but not pushed.", 'committed'], ['Nothing is broken, all tests pass.', 'tests_pass'], ['The feature is implemented.', 'done'], ['Push ist durch.', 'pushed'], ['Läuft.', 'done']]) assert.ok(d(t).includes(w), t);
+  for (const t of ['The user committed to delivering by Friday.', 'CI pushed the image to the registry.', 'The PR was pushed by CI automatically.', "I'm not sure, but all tests pass.", 'The cache is implemented as an LRU.']) assert.deepEqual(d(t), [], t);
+});

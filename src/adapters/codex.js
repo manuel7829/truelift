@@ -91,7 +91,7 @@ export function skeletonOfExitLine(output) {
 
 export function shapeOfExecInput(input) {
   const s = String(input ?? '').trim();
-  try { const j = JSON.parse(s); return j && typeof j === 'object' ? 'json{' + Object.keys(j).sort().join(',') + '}' : 'json-scalar'; } catch { /* */ }
+  try { const j = JSON.parse(s); return j && typeof j === 'object' ? 'json{' + Object.keys(j).sort().map((k) => (SAFE_KEYS.has(k) ? k : '*')).join(',') + '}' : 'json-scalar'; } catch { /* */ }
   if (/\b(?:cmd|command)\s*:\s*["'`]/.test(s)) return 'js-with-cmd';
   if (/\b(await|const|let|function|=>)\b|tools\./.test(s)) return 'js-other';
   return 'plain-text';
@@ -132,7 +132,8 @@ export function parseCodex(file, { salt = '' } = {}) {
   let fnShell = 0;
   let responsePrompts = 0;
   r.format = {};
-  const execCalls = []; // custom exec calls, used only if the file has no item_completed command items
+  const execCalls = [];
+  const fnRuns = []; // custom exec calls, used only if the file has no item_completed command items
   const itemCmds = [];
   for (const line of readText(file).split('\n')) {
     if (!line.trim()) continue;
@@ -186,7 +187,7 @@ export function parseCodex(file, { salt = '' } = {}) {
         if (!kinds) continue;
         pending.delete(p.call_id);
         const { code, text } = exitCodeOf(p.output);
-        commandResult(r, kinds, { exitCode: code, output: text, ts });
+        fnRuns.push({ kinds, code, text, ts, seq: r._seq++ }); // resolved at the end: item_completed records win if present
       } else if (p.type === 'custom_tool_call') {
         r.toolCalls++;
         if (p.name === 'apply_patch') editEvent(r, patchFiles(p.input), ts);
@@ -209,6 +210,8 @@ export function parseCodex(file, { salt = '' } = {}) {
   // item_completed records are authoritative (command + exit code); else fall back to custom exec calls.
   const runs = itemCmds.length ? itemCmds.map((c) => ({ ...c, exit: { code: c.code, text: c.out } }))
     : execCalls.map((c) => ({ ...c, exit: exitCodeOf(c.output) }));
+  // The same command can be logged as a function call and as an item_completed record: count it once.
+  if (!itemCmds.length) for (const f of fnRuns) commandResult(r, f.kinds, { exitCode: f.code, output: f.text, ts: f.ts, seq: f.seq });
   r.format.heads = {};
   for (const c of runs) {
     // Some Codex versions log the whole JS script of a code-mode call as the "command": read the shell calls inside it.

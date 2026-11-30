@@ -148,7 +148,9 @@ export function classifyCommand(cmd) {
     else if (PUSH_CMD.test(seg)) kind = 'push';
     // The exit code is the last command's: a test followed by `;`, a newline, a pipe or `||` is hidden. Only `&&` keeps it.
     const rest = tokens.slice(i + 2).join('').trim();
-    if (kind) out.push({ kind, masked: next === '&' || Boolean(next && next !== '&&' && rest), head: maskHead(seg) });
+    // `|| exit 1` and `; exit $?` keep the command's real exit code.
+    const keeps = (next === '||' && /^exit\s+[1-9]\d*\b/.test(rest)) || ((next === ';' || next === '\n') && /^exit\s+(\$\?|\$LASTEXITCODE)\s*$/.test(rest));
+    if (kind) out.push({ kind, masked: next === '&' || (Boolean(next && next !== '&&' && rest) && !keeps), head: maskHead(seg) });
   }
   return out;
 }

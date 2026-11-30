@@ -73,7 +73,7 @@ Docs-only edits (`.md`, `.txt`, ...) don't require tests. Questions, negations (
 
 ## Privacy
 
-Stored in `~/.truelift/sessions.jsonl` (override with `TRUELIFT_DATA`): counts, model names, skill and MCP server names (as you named them in your config, so they can contain a client or project name), claim types and verdicts. The share image never includes them. Project folders are stored as a 12-character hash, salted per install. No prompts, no code, no file names, no paths. This version sends nothing anywhere. Run `truelift privacy` to see a record.
+Stored in `~/.truelift/sessions.jsonl` (override with `TRUELIFT_DATA`): session IDs, start and end times, counts, model names, skill and MCP server names (as you named them in your config, so they can contain a client or project name), claim types and verdicts. The share image never includes them. Project folders are stored as a 12-character hash, salted per install. No prompts, no code, no file names, no paths. This version sends nothing anywhere. Run `truelift privacy` to see a record.
 
 ## Costs
 
