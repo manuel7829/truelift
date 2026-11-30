@@ -5,6 +5,7 @@ import path from 'node:path';
 import { scanAll, recordSession } from '../src/scan.js';
 import { loadSessions, loadPrices, dataDir, claudeProjectsDir } from '../src/store.js';
 import { aggregate, renderText, renderHtml } from '../src/report.js';
+import { doctor } from '../src/doctor.js';
 
 const args = process.argv.slice(2);
 const cmd = args[0] || 'help';
@@ -53,6 +54,9 @@ switch (cmd) {
     if (opt('scan', false)) scan(claudeProjectsDir());
     report();
     break;
+  case 'doctor':
+    console.log(doctor());
+    break;
   case 'privacy': {
     const all = loadSessions();
     console.log('TrueLift stores only counts and categories, in ' + dataDir());
@@ -70,6 +74,7 @@ switch (cmd) {
        --json                   raw numbers
        --scan                   scan before reporting
   truelift privacy              show exactly what is stored
+  truelift doctor               show which session files are found and why some might be skipped
   truelift hook-stop            used by the Claude Code Stop hook
 
 Data: ${dataDir()} (override with TRUELIFT_DATA). Optional prices.json there:
