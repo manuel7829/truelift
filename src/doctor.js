@@ -17,9 +17,15 @@ function shape(file, max = 400) {
       if (!line.trim()) continue;
       if (++n > max) break;
       let o; try { o = JSON.parse(line); } catch { counts['<not json>'] = (counts['<not json>'] || 0) + 1; continue; }
-      const sub = o && o.payload && typeof o.payload === 'object' ? o.payload.type : undefined;
+      const pl = o && o.payload && typeof o.payload === 'object' ? o.payload : null;
+      const sub = pl ? pl.type : undefined;
       const key = `${o && o.type}${sub ? '/' + sub : ''}`;
       counts[key] = (counts[key] || 0) + 1;
+      // Tool names only (e.g. exec_command, apply_patch), never arguments or output.
+      const tool = pl && (pl.type === 'function_call' || pl.type === 'custom_tool_call' || pl.type === 'local_shell_call') ? pl.name || pl.type : null;
+      if (tool) { const k = `tool:${String(tool).slice(0, 40)}`; counts[k] = (counts[k] || 0) + 1; }
+      const msg = o && o.message && Array.isArray(o.message.content) ? o.message.content : [];
+      for (const b of msg) if (b && b.type === 'tool_use') { const k = `tool:${String(b.name).slice(0, 40)}`; counts[k] = (counts[k] || 0) + 1; }
     }
   } catch (e) { return { error: e.message }; }
   return counts;
@@ -55,7 +61,8 @@ export function doctor() {
     log(`  parsed with session id + time: ${ok}, without session id: ${noId}, without time: ${noTime}, errors: ${all.length - ok - noId - noTime}`);
     for (const e of errors) log(`  error: ${e}`);
     if (all.length) {
-      const f = all.at(-1);
+      // Newest file by name (Codex names contain the date); fall back to last listed.
+      const f = [...all].sort().at(-1);
       log(`  record types in newest file (${path.basename(f)}):`);
       log('    ' + JSON.stringify(shape(f)));
       try {
