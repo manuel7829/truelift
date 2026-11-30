@@ -121,7 +121,7 @@ export function parseRaw(file, { salt = '' } = {}) {
           // Docs-only edits (README, notes) don't need tests to back a "done".
           const fp = String(input.file_path || input.notebook_path || '');
           if (EDIT_TOOLS.has(name) && !DOC_FILE_RE.test(fp)) r.events.push({ t: 'edit', ts, seq: seq++ });
-          if (name === 'Bash' && typeof input.command === 'string') {
+          if ((name === 'Bash' || name === 'PowerShell') && typeof input.command === 'string') {
             const kinds = classifyCommand(input.command);
             if (kinds.length) pending.set(b.id, kinds);
           }

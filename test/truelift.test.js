@@ -307,3 +307,12 @@ test('a synthetic message does not erase a real claim; missing timestamps fall b
   fs.writeFileSync(f, JSON.stringify({ type: 'user', sessionId: 'nots', message: { role: 'user', content: 'hi' } }));
   assert.ok(parseTranscript(f).endedAt);
 });
+
+test('Windows: commands run through the PowerShell tool count as evidence too', () => {
+  const s = parseTranscript(write('powershell', [
+    user('fix'), asst([toolUse('e1', 'Edit', { file_path: 'C:\\proj\\src\\a.ts' })]), result('e1'),
+    asst([toolUse('p1', 'PowerShell', { command: 'npm test' })]), result('p1', { text: '12 passing' }),
+    say('All tests pass.'),
+  ]));
+  assert.equal(verdicts(s).tests_pass, 'backed');
+});
