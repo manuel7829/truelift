@@ -358,3 +358,14 @@ test('review 2: command rules', () => {
   assert.deepEqual(k("npm test -- -t 'handles --help flag'"), ['test']);
   assert.deepEqual(k('npm test -- --listTests'), []);
 });
+
+test('built-in commands and their output are not counted as prompts', () => {
+  const s = parseTranscript(write('builtin-prompts', [
+    user('<command-name>/plugin</command-name>\n<command-args>install truelift@truelift</command-args>'),
+    user('<local-command-stdout>Installed truelift</local-command-stdout>'),
+    user('<command-name>/reload-plugins</command-name>'),
+    user('fix the bug'),
+    user('<command-name>/deploy-check</command-name>'),
+  ]));
+  assert.equal(s.prompts, 2); // "fix the bug" and the user skill /deploy-check
+});
