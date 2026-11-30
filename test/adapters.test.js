@@ -338,3 +338,48 @@ test('review: diagnostics mask arguments and identifiers', async () => {
   const out = [maskHead('pytest tests_acmecorp_billing'), skeletonOfExecInput('await acmeBilling({ secretKey: "x", cmd: "D:/acme" })'), ...commandHeads('python acme_tool.py; node acme.js')].join(' ');
   assert.doesNotMatch(out, /acme|secret|D:/i);
 });
+
+test('review 2: codex code-mode uses the worst exit code; strict exit parsing; shell edits', async () => {
+  const s = finalize([parseCodex(codexExecSession('acacacac-0000-0000-0000-000000000001', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'await tools.shell_command({command: "git status"}); await tools.shell_command({command: "npm test"});' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'Process exited with code 0\n...\nProcess exited with code 1' }],
+  ]))]);
+  assert.equal(verdicts(s).tests_pass, 'contradicted');
+  const t = finalize([parseCodex(codexExecSession('acacacac-0000-0000-0000-000000000002', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: '✓ cli returns exit code 0 on --help\n✗ parser [output truncated]' }],
+  ]))]);
+  assert.equal(verdicts(t).tests_pass, 'unverified');
+  const { shellEditTargets: e } = await import('../src/parse.js');
+  assert.deepEqual(e('perl -pi -e s/a/b/ a.js'), ['a.js']);
+  assert.deepEqual(e('git apply x.patch'), ['(unknown)']);
+  assert.deepEqual(e('npm test > results.json'), []);
+  assert.deepEqual(e('cp a.txt b.txt'), []);
+});
+
+test('review 2: claim precision on adversarial summaries', async () => {
+  const { detectClaims: d } = await import('../src/claims.js');
+  for (const t of ['The request is now pushed onto the queue.', 'The data is committed atomically now.', 'This reverts the last one you committed yesterday.',
+    'I think this is fixed.', 'This should be fixed now.', 'This was fixed upstream in v4.2.', 'Looks like everything works.', 'Das Problem ist vermutlich behoben.',
+    'Only 2 out of 15 tests pass.', 'Es funktioniert jetzt nicht mehr.', 'Fertig ist es noch nicht.', 'Fast fertig, nur noch die Tests.', 'Gepusht habe ich nicht.',
+    'Previously all tests passed.']) assert.deepEqual(d(t), [], t);
+  for (const [t, w] of [['PHASE 1.4 PUSHED – NOT MERGED – NOT PUBLISHED', 'pushed'], ['Committed successfully with your exact message:', 'committed'], ['Pushed to origin/main.', 'pushed']]) assert.ok(d(t).includes(w), t);
+});
+
+test('review 2: doctor never shows custom roots, MCP or unknown tool names', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acme-client-secret-'));
+  const sess = path.join(dir, 'sessions', '2026', '11', '30');
+  fs.mkdirSync(sess, { recursive: true });
+  fs.writeFileSync(path.join(sess, 'rollout-2026-11-30T10-00-00-adadadad-0000-0000-0000-000000000001.jsonl'), [
+    { timestamp: '2026-11-30T10:00:00Z', type: 'session_meta', payload: { id: 'x', cwd: '/home/x/acme' } },
+    { timestamp: '2026-11-30T10:00:01Z', type: 'response_item', payload: { type: 'function_call', name: 'mcp__acme-payroll__get', arguments: '{}', call_id: 'a' } },
+    { timestamp: '2026-11-30T10:00:02Z', type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'b', input: 'await tools.acme_secret_deploy({ cmd: "npm run test:acmeclient" })' } },
+    { timestamp: '2026-11-30T10:00:03Z', type: 'event_msg', payload: { type: 'item_completed', item: { type: 'AcmeSecretItem', '/home/x/acme_secret.py': 1 } } },
+  ].map((l) => JSON.stringify(l)).join('\n'));
+  const old = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = dir;
+  const { doctor } = await import('../src/doctor.js');
+  const out = doctor();
+  process.env.CODEX_HOME = old;
+  assert.doesNotMatch(out, /acme/i);
+});

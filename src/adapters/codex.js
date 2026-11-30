@@ -24,9 +24,10 @@ function commandString(args) {
 
 function exitCodeOf(output) {
   if (typeof output !== 'string') output = output == null ? '' : JSON.stringify(output);
-  let m = output.match(/Process exited with code (-?\d+)/) || output.match(/Exit code: (-?\d+)/)
-    || output.match(/"?exit_?code"?\s*[:=]\s*(-?\d+)/i) || output.match(/\bexit(?:ed)?(?: with)?(?: code| status)?[:=]?\s+(-?\d+)\b/i);
-  if (m) return { code: Number(m[1]), text: output };
+  // One code-mode call can run several commands: take the worst exit code, never just the first.
+  const codes = [...output.matchAll(/Process exited with code (-?\d+)|Exit code: (-?\d+)|"exit_?code"\s*:\s*(-?\d+)|(?:^|\\n|\n)\s*exit(?:ed)?(?: with)?(?: code| status)?[:=]?\s+(-?\d+)\s*(?:\\n|\n|$)/gim)]
+    .map((m) => Number(m[1] ?? m[2] ?? m[3] ?? m[4]));
+  if (codes.length) return { code: codes.find((c) => c !== 0) ?? 0, text: output };
   // Older format: output was a JSON string {"output": "...", "metadata": {"exit_code": N}}
   try {
     const j = JSON.parse(output);
@@ -73,7 +74,7 @@ const SAFE_KEYS = new Set(['cmd', 'command', 'workdir', 'cwd', 'session_id', 'ch
 export function skeletonOfExecInput(input) {
   const s = String(input ?? '');
   const calls = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g)].map((m) => m[1])
-    .map((c) => (/^tools\.\w+$/.test(c) || /^(text|JSON\.stringify|JSON\.parse|console\.log|if|for|while|exec|shell|run)$/.test(c) ? c : '*')))].slice(0, 6);
+    .map((c) => (/^tools\.(exec_command|shell_command|shell|exec|write_stdin|apply_patch|update_plan|view_image|wait|js|read_file|list_dir|web_search)$/.test(c) || /^(text|JSON\.stringify|JSON\.parse|console\.log|if|for|while|exec|shell|run)$/.test(c) ? c : c.startsWith('tools.') ? 'tools.*' : '*')))].slice(0, 6);
   const keys = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*)\s*:/g)].map((m) => m[1]).filter((k) => SAFE_KEYS.has(k)))].slice(0, 6);
   const tpl = /\$`/.test(s) ? ' $`' : '';
   return `calls[${calls.join(',')}] keys[${keys.join(',')}]${tpl}`.slice(0, 160);

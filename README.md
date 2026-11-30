@@ -61,7 +61,7 @@ TrueLift finds claims in the agent's last message of each turn (English and Germ
 | backed | A matching test run (or build / type check / lint, for "done"/"fixed"), commit or push happened after the last code edit and succeeded |
 | no evidence | Nothing matching ran |
 | contradicted | The matching run failed (exit code or a failure summary in the output) |
-| unverified | The result is not visible: the exit code was hidden (`npm test \| tail`, `pytest; echo done`, `pytest \|\| true`) or the agent's log has no exit code, and the output shows no failure |
+| unverified | The result is not visible: the exit code was hidden (`npm test \| tail`, `pytest; echo done`, `npm run build \|\| true`), the run went to the background, or the agent's log has no exit code, and the output shows no failure |
 | stale | A matching check, commit or push ran, but code was edited afterwards |
 | no edits | A "done" with no code edit before it in the session. Shown separately, not counted in the percentage |
 
@@ -73,7 +73,7 @@ Docs-only edits (`.md`, `.txt`, ...) don't require tests. Questions, negations (
 
 ## Privacy
 
-Stored in `~/.truelift/sessions.jsonl` (override with `TRUELIFT_DATA`): counts, model names, skill and MCP server names, claim types and verdicts. Project folders are stored as a 12-character hash, salted per install. No prompts, no code, no file names, no paths. This version sends nothing anywhere. Run `truelift privacy` to see a record.
+Stored in `~/.truelift/sessions.jsonl` (override with `TRUELIFT_DATA`): counts, model names, skill and MCP server names (as you named them in your config, so they can contain a client or project name), claim types and verdicts. The share image never includes them. Project folders are stored as a 12-character hash, salted per install. No prompts, no code, no file names, no paths. This version sends nothing anywhere. Run `truelift privacy` to see a record.
 
 ## Costs
 

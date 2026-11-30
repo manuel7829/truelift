@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { detectClaims, detectClaimSentences, sampling } from './claims.js';
+import { mergeText } from './adapters/common.js';
 import { readText } from './readfile.js';
 
 // Matched against the start of each command segment (split on && || ; |), never anywhere in the line,
@@ -12,12 +13,24 @@ const BUILD_CMD = /^(npm run build|pnpm (run )?build|yarn (run )?build|bun run b
 const COMMIT_CMD = /^git( -[cC] \S+)* commit\b/;
 const PUSH_CMD = /^git( -[cC] \S+)* push\b/;
 // Static checks (type check, lint, compile) count like a build: a real check of the code.
-const CHECK_CMD = /^((python3?|py) -m (mypy|pyright|ruff( check)?|flake8|pylint)|mypy|pyright|ruff( check)?|flake8|npx (eslint|tsc)|eslint|cargo (check|clippy)|go vet|deno check)\b/;
+const CHECK_CMD = /^((python3?|py) -m (mypy|pyright|ruff check|flake8|pylint)|mypy|pyright|ruff check|flake8|npx (eslint|tsc)|eslint(?! .*--fix)|cargo (check|clippy)|go vet|deno check|(npm|pnpm|yarn|bun) (run )?(lint|typecheck|type-check|check|tsc)[\w:-]*|make (check|lint)|make -j\s*\d+)\b/;
 // Syntax-only checks: shown in diagnostics, but they do not back a "done" (code that parses can still be broken).
 const SYNTAX_CMD = /^((python3?|py) -m (py_compile|compileall)|node --check|php -l)\b/;
 // Test output that means failure even when the exit code says otherwise.
-// Summary-line formats only, so a passing test named "returns 2 errors" is not a failure.
-export const FAIL_OUT = /^(?![^\n]*(✓|✔|√|\bok\b|PASS\b))[^\n]*\b[1-9]\d* (tests? )?(failed|failing|failures?|errors?)\b|^\s*FAIL\s|^FAILED\s|^#\s*fail\s+[1-9]|\bTests? failed\b/m;
+// Failure in test output. With a known exit code 0, only unambiguous summary lines count (a log line "2 errors were logged" doesn't).
+export const FAIL_OUT = /^(?![^\n]*(✓|✔|√|\bok\b|PASS\b))[^\n]*\b[1-9]\d* (tests? )?(failed|failing|failures?|errors?)\b|^\s*FAIL\s|^FAILED\s|^#\s*fail\s+[1-9]|\bTests? failed\b|^--- FAIL:|^not ok \d|^ERROR: test/m;
+export const FAIL_SUMMARY = /^\s*Tests?:\s[^\n]*\b[1-9]\d* failed\b|^test result: FAILED|^=+ [^\n]*\b[1-9]\d* (failed|errors?)\b|^#\s*fail\s+[1-9]|^FAILED \(|^Tests? failed\b|^--- FAIL:/m;
+export const outputFailed = (out, exitCode) => (exitCode === 0 ? FAIL_SUMMARY : FAIL_OUT).test(out || '');
+
+// One rule for every agent and every kind: ok = true (passed), false (failed), null (result not visible).
+export function kindVerdict(k, { err, out, exitCode, background }) {
+  if (background) return null; // started in the background: the result is not in this call
+  // A masked exit 0 says nothing about the test, so then any failure text counts.
+  if (k.kind === 'test' && outputFailed(out, k.masked ? null : exitCode)) return false;
+  if (err) return false;
+  if (k.masked || exitCode === null) return null; // exit code hidden by what follows, or not logged
+  return true;
+}
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const DOC_FILE_RE = /\.(md|mdx|txt|rst|adoc)$/i;
 // Built-in Claude Code slash commands are not skills.
@@ -35,7 +48,7 @@ const KNOWN_EXE = /^(python3?|py|node|npm|npx|pnpm|yarn|bun|git|pytest|dotnet|ca
 
 function stripPrefix(seg) {
   // Drop env assignments, PowerShell `&` / `$env:X=..`, and wrappers like `timeout 60` so the real command is at the start.
-  let s = seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*)|(timeout\s+\S+\s+)|(time\s+)|(&\s*)|(sudo\s+(-\S+\s+)*)|(env\s+(-\S+\s+)*)|(xvfb-run\s+(-\S+\s+)*)|(nice\s+(-n\s*\S+\s+)?)|(nohup\s+))*/, '');
+  let s = seg.trim().replace(/^((\(\s*)|(if\s+!?\s*)|(then\s+)|(else\s+)|(do\s+)|(\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*)|(timeout\s+\S+\s+)|(time\s+)|(&\s*)|(sudo\s+(-\S+\s+)*)|(env\s+(-\S+\s+)*)|(xvfb-run\s+(-\S+\s+)*)|(nice\s+(-n\s*\S+\s+)?)|(nohup\s+))*/, '');
   // "C:\\Python312\\python.exe" -m pytest  ->  python -m pytest ; npm.cmd test -> npm test
   const m = s.match(/^(?:"([^"]+)"|'([^']+)'|(\S+))(.*)$/s);
   if (m) {
@@ -43,7 +56,7 @@ function stripPrefix(seg) {
     const base = exe.split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, '');
     if (KNOWN_EXE.test(base) && base !== exe) s = base.toLowerCase() + m[4];
   }
-  return s;
+  return s.replace(/\s*\)\s*$/, '');
 }
 
 // Script bodies inside a command (PowerShell here-strings, bash heredocs, multi-line quoted code) are not commands.
@@ -76,33 +89,47 @@ export const SAFE_WORDS = new Set(['npm', 'npx', 'pnpm', 'yarn', 'bun', 'bunx', 
   '-m', '-c', '-C', '--test', '-q', '-x', '-v', '--watch=false', '--', '-a', '-am', '--amend', '-u', '--force-with-lease', 'get-content', 'set-content', 'select-object',
   'rg', 'grep', 'cat', 'ls', 'cd', 'echo', 'write-output', 'where-object', 'get-childitem', 'select-string', 'set-location', 'out-file', 'add-content', 'sed', 'tee']);
 export function maskHead(seg) {
-  return seg.split(/\s+/).slice(0, 3).map((w) => (SAFE_WORDS.has(w.toLowerCase()) || /^test:[\w-]{1,12}$/.test(w) ? w : '*')).join(' ').slice(0, 40);
+  return seg.split(/\s+/).slice(0, 3).map((w) => (SAFE_WORDS.has(w.toLowerCase()) || /^test:(unit|e2e|web|api|ui|ci|all|watch|integration|int|smoke|server|client|backend|frontend)$/.test(w) ? w : '*')).join(' ').slice(0, 40);
 }
 
 // Files written by a shell command (sed -i, redirects, tee, Set-Content/Out-File/Add-Content). Code files only,
 // so `npm test > log.txt` is not an edit. Returns file paths (used for counting, never stored).
 const CODE_EXT = /\.(js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|cs|cpp|cc|c|h|hpp|php|swift|vue|svelte|css|scss|html|sql|sh|ps1|json|ya?ml|toml)$/i;
+const REDIRECT_EXT = /\.(js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|cs|cpp|cc|c|h|hpp|php|swift|vue|svelte|css|scss|html|sql|sh|ps1|toml)$/i;
 export function shellEditTargets(cmd) {
   const c = dropScriptBodies(unwrapShell(cmd));
   const out = [];
-  const add = (f) => { f = String(f || '').replace(/^["']|["']$/g, ''); if (CODE_EXT.test(f)) out.push(f); };
-  for (const m of c.matchAll(/(?:^|[^\d&2])>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1]);
-  for (const m of c.matchAll(/\bsed\s+(?:-\w*i\w*|--in-place)\S*\s+(?:'[^']*'|"[^"]*"|\S+)\s+("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1]);
+  const unq = (f) => String(f || '').replace(/^["']|["']$/g, '');
+  const add = (f, re = CODE_EXT) => { f = unq(f); if (re.test(f)) out.push(f); };
+  // Redirects: not to data/log files (`npm test > results.json` is not a code edit).
+  for (const m of c.matchAll(/(?:^|[^\d&2])>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1], REDIRECT_EXT);
   for (const m of c.matchAll(/\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1]);
   for (const m of c.matchAll(/\b(?:Set-Content|Add-Content|Out-File)\b[^;|]*?(?:-(?:Path|LiteralPath|FilePath)\s+)?("[^"]+"|'[^']+'|[^\s;|&-][^\s;|&]*)/gi)) add(m[1]);
+  for (const seg of c.split(/&&|\|\||;|\||\n/)) {
+    const t = seg.trim();
+    // In-place editors, copies and formatters: the last code-file argument is the changed file.
+    if (/^(sed\b.*\s(-\w*i\w*|--in-place)\b|perl\b.*\s-\w*i|cp\s|mv\s|copy-item\s|move-item\s|prettier\b.*--write|eslint\b.*--fix|black\s|ruff\s+format|ruff\b.*--fix|gofmt\s+-w|rustfmt\s|isort\s)/i.test(t)) {
+      const files = [...t.matchAll(/("[^"]+"|'[^']+'|[^\s;|&]+)/g)].map((m) => unq(m[1])).filter((f) => CODE_EXT.test(f));
+      if (files.length) out.push(files.at(-1));
+      else if (!/^(sed|perl|cp|mv|copy-item|move-item)\b/i.test(t)) out.push('(unknown)'); // formatter on a folder
+    } else if (/^(git\s+(apply|am|checkout\s+.*--\s|restore\s|stash\s+(pop|apply)|cherry-pick|revert|merge|rebase)|patch\s|node\s+-e\b.*writeFile|python3?\s+-c\b.*(write|open\([^)]*['"]w))/i.test(t)) {
+      out.push('(unknown)'); // patches, checkouts and inline writers change files we can't name
+    }
+  }
   return out;
 }
 
 // Splits a shell command into segments and classifies them.
 // masked = the test's exit code is hidden: anything after it except `&&` decides the command's exit code.
 export function classifyCommand(cmd) {
-  const tokens = dropScriptBodies(unwrapShell(cmd)).split(/(\|\||&&|;|\||\n)/);
+  const tokens = dropScriptBodies(unwrapShell(cmd)).split(/(\|\||&&|;|\||\n|(?<![>&<\d])&(?![&>]))/);
   const out = [];
   for (let i = 0; i < tokens.length; i += 2) {
     const seg = stripPrefix(tokens[i] || '');
     const next = tokens[i + 1];
     let kind = null;
-    const dry = /\s(--version|-V|--help|-h|--collect-only|--co|--listTests|--list-tests|--dry-run|--list)\b/.test(' ' + seg) || (PUSH_CMD.test(seg) && /\s-n\b/.test(seg));
+    const own = (' ' + seg).split(/\s--(?:\s|$)/)[0]; // flags after `--` belong to the runner's filter, e.g. -t 'handles --help'
+    const dry = /\s(--version|-V|--help|-h|--dry-run)\b/.test(own) || /\s(--collect-only|--co|--listTests|--list-tests|--list)\b/.test(' ' + seg) || (PUSH_CMD.test(seg) && /\s-n\b/.test(own));
     if (dry) kind = null; // a version check, help, listing or dry run is not evidence
     else if (TEST_CMD.test(seg)) kind = 'test';
     else if (BUILD_CMD.test(seg) || CHECK_CMD.test(seg)) kind = 'build';
@@ -111,7 +138,7 @@ export function classifyCommand(cmd) {
     else if (PUSH_CMD.test(seg)) kind = 'push';
     // The exit code is the last command's: a test followed by `;`, a newline, a pipe or `||` is hidden. Only `&&` keeps it.
     const rest = tokens.slice(i + 2).join('').trim();
-    if (kind) out.push({ kind, masked: Boolean(next && next !== '&&' && rest), head: maskHead(seg) });
+    if (kind) out.push({ kind, masked: next === '&' || Boolean(next && next !== '&&' && rest), head: maskHead(seg) });
   }
   return out;
 }
@@ -140,7 +167,8 @@ export function parseRaw(file, { salt = '' } = {}) {
     events: [], claims: [],
   };
   const seenMsg = new Set();
-  const pending = new Map(); // tool_use id -> [{kind, masked}]
+  const pending = new Map(); // tool_use id -> { kinds, background }
+  const editByTool = new Map(); // tool_use id -> edit event (undone if the edit failed)
   let seq = 0;
   let lastText = null; // {types, model, ts, seq}
   const closeTurn = () => {
@@ -189,15 +217,15 @@ export function parseRaw(file, { salt = '' } = {}) {
           if (name.startsWith('mcp__')) r.mcpServers.add(name.split('__')[1] || 'unknown');
           // Docs-only edits (README, notes) don't need tests to back a "done".
           const fp = String(input.file_path || input.notebook_path || '');
-          if (EDIT_TOOLS.has(name) && !DOC_FILE_RE.test(fp)) r.events.push({ t: 'edit', ts, seq: seq++ });
+          if (EDIT_TOOLS.has(name) && !DOC_FILE_RE.test(fp)) { const ev = { t: 'edit', ts, seq: seq++ }; r.events.push(ev); editByTool.set(b.id, ev); }
           if ((name === 'Bash' || name === 'PowerShell') && typeof input.command === 'string') {
             const ed = shellEditTargets(input.command).filter((f) => !DOC_FILE_RE.test(f));
             if (ed.length) r.events.push({ t: 'edit', ts, seq: seq++ });
             const kinds = classifyCommand(input.command);
-            if (kinds.length) pending.set(b.id, kinds);
+            if (kinds.length) pending.set(b.id, { kinds, background: input.run_in_background === true });
           }
         } else if (b.type === 'text' && !side && model !== '<synthetic>' && typeof b.text === 'string' && b.text.trim()) {
-          lastText = { types: detectClaims(b.text), texts: sampling.on ? Object.fromEntries(detectClaimSentences(b.text).map((c) => [c.type, c.sentence])) : null, model, ts, seq: seq++ };
+          lastText = mergeText(lastText, { types: detectClaims(b.text), texts: sampling.on ? Object.fromEntries(detectClaimSentences(b.text).map((c) => [c.type, c.sentence])) : null, model, ts, seq: seq++, evAt: r.events.length });
         }
       }
     } else if (e.type === 'user') {
@@ -209,16 +237,16 @@ export function parseRaw(file, { salt = '' } = {}) {
           if (!b || b.type !== 'tool_result') continue;
           const err = resultIsError(b, e);
           if (err) r.toolErrors++;
-          const kinds = pending.get(b.tool_use_id);
-          if (!kinds) continue;
+          if (err && editByTool.has(b.tool_use_id)) editByTool.get(b.tool_use_id).t = 'edit_failed'; // a failed Edit changed nothing
+          const pend = pending.get(b.tool_use_id);
+          if (!pend) continue;
           pending.delete(b.tool_use_id);
+          const { kinds, background } = pend;
           const out = typeof b.content === 'string' ? b.content : textOf(b.content);
           for (const k of kinds) {
-            let ok = !err;
+            const ok = kindVerdict(k, { err, out, exitCode: err ? 1 : 0, background });
+            if (k.kind === 'syntax') continue;
             if (k.kind === 'test') {
-              const failText = FAIL_OUT.test(out || '');
-              if (failText) ok = false;
-              else if (k.masked && !err) ok = null; // exit code hidden by a pipe or `||`: unverified
               r.testRuns++;
               if (ok === false) r.testFails++;
               if (ok === null) r.testMasked++;

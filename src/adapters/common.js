@@ -1,6 +1,6 @@
 // Shared building blocks for non-Claude agent adapters. Each adapter returns the same "raw" shape as parseRaw().
 import { detectClaims, detectClaimSentences, sampling } from '../claims.js';
-import { classifyCommand, shellEditTargets, FAIL_OUT, DOC_FILE_RE, emptyUsage } from '../parse.js';
+import { classifyCommand, shellEditTargets, kindVerdict, DOC_FILE_RE, emptyUsage } from '../parse.js';
 
 export function newRaw(agent) {
   return {
@@ -31,7 +31,14 @@ export function userPrompt(r) {
 
 export function assistantText(r, text, model, ts) {
   if (typeof text !== 'string' || !text.trim()) return;
-  r._lastText = { types: detectClaims(text), texts: sampling.on ? Object.fromEntries(detectClaimSentences(text).map((c) => [c.type, c.sentence])) : null, model: model || 'unknown', ts: ts || null, seq: r._seq++ };
+  const next = { types: detectClaims(text), texts: sampling.on ? Object.fromEntries(detectClaimSentences(text).map((c) => [c.type, c.sentence])) : null, model: model || 'unknown', ts: ts || null, seq: r._seq++, evAt: r.events.length };
+  r._lastText = mergeText(r._lastText, next);
+}
+
+// Texts with no edit or command between them form one summary ("Done, tests pass." -> todo update -> "Let me know.").
+export function mergeText(prev, next) {
+  if (!prev || prev.evAt !== next.evAt) return next;
+  return { ...next, types: [...new Set([...prev.types, ...next.types])], texts: next.texts ? { ...(prev.texts || {}), ...next.texts } : null };
 }
 
 export function closeTurn(r) {
@@ -55,20 +62,17 @@ export function shellEdit(r, cmd, ts) { const f = shellEditTargets(cmd); if (f.l
 // exitCode: number, or null when the output doesn't say (still running, truncated).
 export function commandResult(r, kinds, { exitCode, output, failed, ts, seq }) {
   const err = failed === true || (typeof exitCode === 'number' && exitCode !== 0);
+  if (err) r.toolErrors++;
   r.matched ||= {};
   for (const k of kinds) { const key = `${k.kind}:${k.head || '?'}`; r.matched[key] = (r.matched[key] || 0) + 1; }
   kinds = kinds.filter((k) => k.kind !== 'syntax');
-  if (err) r.toolErrors++;
+  const code = typeof exitCode === 'number' ? exitCode : err ? 1 : null;
   kinds.forEach((k, i) => {
-    let ok = !err;
+    const ok = kindVerdict(k, { err, out: output, exitCode: code });
     if (k.kind === 'test') {
-      if (FAIL_OUT.test(output || '')) ok = false;
-      else if (!err && (k.masked || exitCode === null)) ok = null; // exit code hidden or unknown: unverified
       r.testRuns++;
       if (ok === false) r.testFails++;
       if (ok === null) r.testMasked++;
-    } else if (!err && exitCode === null) {
-      ok = null;
     }
     if (k.kind === 'build') r.builds++;
     // seq: position reserved when the command was seen (adapters that resolve results later).

@@ -316,3 +316,45 @@ test('Windows: commands run through the PowerShell tool count as evidence too', 
   ]));
   assert.equal(verdicts(s).tests_pass, 'backed');
 });
+
+// ---- Findings from the second independent review ----
+test('review 2: hidden build/commit/push results are unverified; background tests are unverified', () => {
+  const s = parseTranscript(write('r2-masked', [
+    user('go'), asst([toolUse('e1', 'Edit', { file_path: 'a.ts' })]), result('e1'),
+    asst([toolUse('b1', 'Bash', { command: 'npm run build 2>&1 | tail -5' })]), result('b1', { text: 'error TS2322' }),
+    asst([toolUse('b2', 'Bash', { command: 'git commit -am x || true' })]), result('b2', { text: 'nothing to commit' }),
+    asst([toolUse('b3', 'Bash', { command: 'git push 2>&1 | tail -3' })]), result('b3', { text: '! [rejected]' }),
+    say('Done. Committed. Pushed.'),
+  ]));
+  assert.deepEqual(verdicts(s), { done: 'unverified', committed: 'unverified', pushed: 'unverified' });
+  const bg = parseTranscript(write('r2-bg', [
+    user('go'), asst([toolUse('e1', 'Edit', { file_path: 'a.ts' })]), result('e1'),
+    asst([toolUse('b1', 'Bash', { command: 'npm test', run_in_background: true })]), result('b1', { text: 'Command running in background with ID: 1' }),
+    say('All tests pass.'),
+  ]));
+  assert.equal(verdicts(bg).tests_pass, 'unverified');
+});
+
+test('review 2: a failed Edit is not an edit; a claim followed by a todo update still counts; log noise does not fail a passing run', () => {
+  const s = parseTranscript(write('r2-misc', [
+    user('go'), asst([toolUse('e1', 'Edit', { file_path: 'a.ts' })]), result('e1'),
+    asst([toolUse('b1', 'Bash', { command: 'npm test' })]), result('b1', { text: 'PASS a.test.js\n  console.warn: 2 errors were logged\nTests: 5 passed' }),
+    asst([toolUse('e2', 'Edit', { file_path: 'a.ts' })]), result('e2', { isError: true, text: 'String not found' }),
+    say('Done, all tests pass.'),
+    asst([toolUse('t1', 'TodoWrite', { todos: [] })]), result('t1'),
+    say('Let me know if you need anything else.'),
+  ]));
+  assert.deepEqual(verdicts(s), { done: 'backed', tests_pass: 'backed' });
+});
+
+test('review 2: command rules', () => {
+  const k = (c) => classifyCommand(c).map((x) => x.kind + (x.masked ? '(m)' : ''));
+  assert.deepEqual(k('npm test &'), ['test(m)']);
+  assert.deepEqual(k('npm test 2>&1'), ['test']);
+  assert.deepEqual(k('ruff format .'), []);
+  assert.deepEqual(k('npm run lint'), ['build']);
+  assert.deepEqual(k('make check'), ['build']);
+  assert.deepEqual(k('(npm test)'), ['test']);
+  assert.deepEqual(k("npm test -- -t 'handles --help flag'"), ['test']);
+  assert.deepEqual(k('npm test -- --listTests'), []);
+});

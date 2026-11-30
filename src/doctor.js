@@ -5,7 +5,20 @@ import { readText } from './readfile.js';
 import path from 'node:path';
 import os from 'node:os';
 // Roots are shown with the home folder as ~ and nothing after the agent's own folder name.
-const showRoot = (p) => String(p).replace(os.homedir(), '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/i, '~').replace(/^\/(home|Users)\/[^/]+/, '~');
+const showRoot = (p) => {
+  const h = String(p).replace(os.homedir(), '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/i, '~').replace(/^\/(home|Users)\/[^/]+/, '~');
+  // Inside home: the agent's standard folder names only. Anywhere else (custom env var): don't show it.
+  return /^~[\\/](\.claude|\.codex|\.gemini)([\\/](projects|sessions|tmp))?$/.test(h) ? h : '(custom folder, not shown)';
+};
+const KNOWN_TOOLS = new Set(['exec', 'exec_command', 'shell', 'shell_command', 'local_shell', 'apply_patch', 'write_stdin', 'update_plan', 'view_image', 'wait', 'js',
+  'request_user_input', 'request_user_input_async', 'web_search', 'Bash', 'PowerShell', 'Edit', 'Write', 'MultiEdit', 'Read', 'Glob', 'Grep', 'Task', 'TodoWrite', 'WebFetch',
+  'WebSearch', 'NotebookEdit', 'Skill', 'run_shell_command', 'replace', 'write_file', 'read_file', 'glob', 'search_file_content', 'list_directory', 'activate_skill']);
+const toolLabel = (n) => (String(n).includes('__') ? 'mcp__*' : KNOWN_TOOLS.has(String(n)) ? String(n) : 'other');
+const KNOWN_ITEMS = new Set(['UserMessage', 'AgentMessage', 'Reasoning', 'CommandExecution', 'FileChange', 'McpToolCall', 'WebSearch', 'Extension', 'TodoList', 'ImageView',
+  'user_message', 'agent_message', 'reasoning', 'command_execution', 'file_change', 'mcp_tool_call', 'commandExecution', 'fileChange', 'userMessage', 'agentMessage']);
+const KNOWN_ITEM_KEYS = new Set(['aggregated_output', 'command', 'cwd', 'duration', 'exit_code', 'id', 'parsed_cmd', 'process_id', 'source', 'status', 'type', 'changes', 'stderr',
+  'stdout', 'content', 'client_id', 'phase', 'delivery', 'questions', 'raw_content', 'summary_text', 'arguments', 'pluginId', 'readOnlyHint', 'result', 'server', 'tool',
+  'action', 'kind', 'query', 'results', 'exitCode', 'aggregatedOutput', 'text', 'items']);
 import { claudeProjectsDir, findTranscripts } from './store.js';
 import { codexDir, geminiDir, sources } from './scan.js';
 import { parseRaw, finalize } from './parse.js';
@@ -27,13 +40,13 @@ function shape(file, max = 400) {
       counts[key] = (counts[key] || 0) + 1;
       // Tool names only (e.g. exec_command, apply_patch), never arguments or output.
       const tool = pl && (pl.type === 'function_call' || pl.type === 'custom_tool_call' || pl.type === 'local_shell_call') ? pl.name || pl.type : null;
-      if (tool) { const k = `tool:${String(tool).slice(0, 40)}`; counts[k] = (counts[k] || 0) + 1; }
+      if (tool) { const k = `tool:${toolLabel(tool)}`; counts[k] = (counts[k] || 0) + 1; }
       const bump = (k) => { counts[k] = (counts[k] || 0) + 1; };
-      if (pl && pl.type === 'custom_tool_call' && pl.name !== 'apply_patch') bump(`input-shape:${String(pl.name).slice(0, 20)}:${shapeOfExecInput(pl.input)}`);
+      if (pl && pl.type === 'custom_tool_call' && pl.name !== 'apply_patch') bump(`input-shape:${toolLabel(pl.name)}:${shapeOfExecInput(pl.input)}`);
       if (pl && pl.type === 'custom_tool_call_output') bump(`output-shape:${exitShape(pl.output)}`);
-      if (pl && pl.type === 'item_completed' && pl.item && typeof pl.item === 'object') bump(`item:${String(pl.item.type).slice(0, 30)}{${Object.keys(pl.item).sort().join(',').slice(0, 120)}}`);
+      if (pl && pl.type === 'item_completed' && pl.item && typeof pl.item === 'object') bump(`item:${KNOWN_ITEMS.has(pl.item.type) ? pl.item.type : 'other'}{${Object.keys(pl.item).filter((k) => KNOWN_ITEM_KEYS.has(k)).sort().join(',')}}`);
       const msg = o && o.message && Array.isArray(o.message.content) ? o.message.content : [];
-      for (const b of msg) if (b && b.type === 'tool_use') { const k = `tool:${String(b.name).slice(0, 40)}`; counts[k] = (counts[k] || 0) + 1; }
+      for (const b of msg) if (b && b.type === 'tool_use') { const k = `tool:${toolLabel(b.name)}`; counts[k] = (counts[k] || 0) + 1; }
     }
   } catch (e) { return { error: e.message }; }
   return counts;
