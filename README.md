@@ -2,6 +2,10 @@
 
 **Your coding agent says "done, all tests pass". Did it actually run them?**
 
+![My own result: 38% of 592 "done" claims were backed](docs/share-card.png)
+
+*The author's own 105 sessions (100 Codex, 5 Claude Code), last 365 days. "No evidence" doesn't mean wrong: it means nothing in the session log backs the claim. Run it on yours and compare.*
+
 TrueLift reads your coding agent's session logs on your own machine (Claude Code, OpenAI Codex CLI, Google Gemini CLI) and gives you a weekly report:
 
 - how many of the agent's "done" / "tests pass" / "committed" claims were **backed by evidence** in the session, had **no evidence**, or were **contradicted** by a failing run
