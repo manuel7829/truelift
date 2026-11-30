@@ -9,8 +9,10 @@ import { readText } from './readfile.js';
 // so `cat jest.config.js` or `pip install pytest` are not test runs.
 const TEST_CMD = /^(npm (run )?test|npm t|pnpm (run )?test|yarn (run )?test|bun (run )?test|npx (jest|vitest|mocha|playwright test)|jest|vitest( run)?|mocha|pytest|(python3?|python\.exe|py) -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
 const BUILD_CMD = /^(npm run build|pnpm (run )?build|yarn (run )?build|bun run build|tsc|npx tsc|cargo build|go build|make( (build|all))?$|gradle build|\.\/gradlew build|mvn (package|compile)|next build|vite build|dotnet build)\b/;
-const COMMIT_CMD = /^git( -C \S+)? commit\b/;
-const PUSH_CMD = /^git( -C \S+)? push\b/;
+const COMMIT_CMD = /^git( -[cC] \S+)* commit\b/;
+const PUSH_CMD = /^git( -[cC] \S+)* push\b/;
+// Static checks (type check, lint, compile) count like a build: a real check of the code.
+const CHECK_CMD = /^((python3?|py) -m (py_compile|compileall|mypy|pyright|ruff check|flake8|pylint)|mypy|pyright|ruff check|flake8|npx (eslint|tsc)|eslint|node --check|cargo (check|clippy)|go vet|deno check)\b/;
 // Test output that means failure even when the exit code says otherwise.
 export const FAIL_OUT = /\b[1-9]\d* (tests? )?(failed|failing|failures?|errors?)\b|^FAIL\b|\bTests? failed\b|\bFAILED\b/m;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -26,9 +28,27 @@ function textOf(content) {
   return content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n');
 }
 
+const KNOWN_EXE = /^(python3?|py|node|npm|npx|pnpm|yarn|bun|git|pytest|dotnet|cargo|go|uv|poetry|deno|mypy|ruff|tsc|jest|vitest)$/i;
+
 function stripPrefix(seg) {
-  // Drop env assignments and wrappers like `timeout 60` so the real command is at the start.
-  return seg.trim().replace(/^((\w+=\S*\s+)|(timeout\s+\S+\s+)|(time\s+))*/, '');
+  // Drop env assignments, PowerShell `&` / `$env:X=..`, and wrappers like `timeout 60` so the real command is at the start.
+  let s = seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*)|(timeout\s+\S+\s+)|(time\s+)|(&\s*))*/, '');
+  // "C:\\Python312\\python.exe" -m pytest  ->  python -m pytest ; npm.cmd test -> npm test
+  const m = s.match(/^(?:"([^"]+)"|'([^']+)'|(\S+))(.*)$/s);
+  if (m) {
+    const exe = m[1] || m[2] || m[3];
+    const base = exe.split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, '');
+    if (KNOWN_EXE.test(base) && base !== exe) s = base.toLowerCase() + m[4];
+  }
+  return s;
+}
+
+// Script bodies inside a command (PowerShell here-strings, bash heredocs, multi-line quoted code) are not commands.
+function dropScriptBodies(cmd) {
+  return cmd
+    .replace(/@'[\s\S]*?'@|@"[\s\S]*?"@/g, 'STR')
+    .replace(/<<-?\s*['"]?(\w+)['"]?[^\n]*\n[\s\S]*?\n\s*\1\b/g, 'STR')
+    .replace(/"(?:[^"\\]|\\.)*\n(?:[^"\\]|\\.)*"|'[^']*\n[^']*'/g, 'STR');
 }
 
 // Unwraps `powershell.exe -NoProfile -Command "npm test"`, `pwsh -c`, `cmd /c`, `bash -lc '...'` (Windows + Unix).
@@ -47,17 +67,17 @@ export function unwrapShell(cmd) {
 // Splits a shell command into segments and classifies them.
 // masked = the test's exit code is hidden by a following pipe or `||`.
 export function classifyCommand(cmd) {
-  const tokens = unwrapShell(cmd).split(/(\|\||&&|;|\||\n)/);
+  const tokens = dropScriptBodies(unwrapShell(cmd)).split(/(\|\||&&|;|\||\n)/);
   const out = [];
   for (let i = 0; i < tokens.length; i += 2) {
     const seg = stripPrefix(tokens[i] || '');
     const next = tokens[i + 1];
     let kind = null;
     if (TEST_CMD.test(seg)) kind = 'test';
-    else if (BUILD_CMD.test(seg)) kind = 'build';
+    else if (BUILD_CMD.test(seg) || CHECK_CMD.test(seg)) kind = 'build';
     else if (COMMIT_CMD.test(seg)) kind = 'commit';
     else if (PUSH_CMD.test(seg)) kind = 'push';
-    if (kind) out.push({ kind, masked: next === '|' || next === '||' });
+    if (kind) out.push({ kind, masked: next === '|' || next === '||', head: seg.split(/\s+/).slice(0, 3).join(' ').slice(0, 40) });
   }
   return out;
 }

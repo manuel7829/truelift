@@ -203,8 +203,12 @@ export function parseCodex(file, { salt = '' } = {}) {
     : execCalls.map((c) => ({ ...c, exit: exitCodeOf(c.output) }));
   r.format.heads = {};
   for (const c of runs) {
-    for (const h of commandHeads(c.cmd)) r.format.heads[h] = (r.format.heads[h] || 0) + 1;
-    const kinds = commandKinds(c.cmd);
+    // Some Codex versions log the whole JS script of a code-mode call as the "command": read the shell calls inside it.
+    const cmds = /\btools\.\w+\s*\(|^\s*(const|let|await|import)\b/m.test(c.cmd) ? customExecCommands(c.cmd) : [c.cmd];
+    const kinds = cmds.flatMap((x) => commandKinds(x));
+    for (const x of cmds) for (const h of commandHeads(x)) r.format.heads[h] = (r.format.heads[h] || 0) + 1;
+    r.format.matched ||= {};
+    for (const k of kinds) { const key = `${k.kind}:${k.head}`; r.format.matched[key] = (r.format.matched[key] || 0) + 1; }
     if (kinds.length) commandResult(r, kinds, { exitCode: c.exit.code, output: c.exit.text, ts: c.ts, seq: c.seq });
   }
   if (lastTotal) {

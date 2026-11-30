@@ -206,8 +206,15 @@ test('codex exec: item_completed command items win and are not double counted; a
 
 test('codex: windows shell wrappers are unwrapped; FileChange items count as edits; injected user messages are not prompts', async () => {
   const { classifyCommand } = await import('../src/parse.js');
-  assert.deepEqual(classifyCommand('"C:\\\\Windows\\\\powershell.exe" -NoProfile -Command "npm test"'), [{ kind: 'test', masked: false }]);
-  assert.deepEqual(classifyCommand('cmd /c npm run build'), [{ kind: 'build', masked: false }]);
+  const kinds = (c) => classifyCommand(c).map((k) => k.kind);
+  assert.deepEqual(kinds('"C:\\\\Windows\\\\powershell.exe" -NoProfile -Command "npm test"'), ['test']);
+  assert.deepEqual(kinds('cmd /c npm run build'), ['build']);
+  assert.deepEqual(kinds('& "C:\\\\Py\\\\python.exe" -m pytest -q'), ['test']); // full exe path
+  assert.deepEqual(kinds('C:\\\\nodejs\\\\npm.cmd test'), ['test']);
+  assert.deepEqual(kinds('git -c user.name=x commit -m y'), ['commit']);
+  assert.deepEqual(kinds('python -m ruff check .'), ['build']); // static check counts like a build
+  assert.deepEqual(kinds("@'\npytest\n'@ | python -"), []); // script body is not a command
+  assert.deepEqual(kinds('.\\run_tests.cmd'), []);
   assert.deepEqual(classifyCommand('python bot.py'), []);
   let i = 0;
   const f = jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '29', 'rollout-2026-11-29T12-00-00-bbbbbbbb-0000-0000-0000-000000000006.jsonl'), [
@@ -227,4 +234,12 @@ test('prompts come from the main file only (reviewer/subagent files have injecte
   const main = parseCodex(codexSession('cccccccc-0000-0000-0000-000000000001', { testOutput: 'Process exited with code 0' }));
   const sub = { ...parseCodex(codexSession('cccccccc-0000-0000-0000-000000000002', { testOutput: 'Process exited with code 0' })), parentId: main.sessionId, sidechainOnly: true, prompts: 50 };
   assert.equal(finalize([main, sub]).prompts, main.prompts);
+});
+
+test('codex items: a JS script logged as the command is read for its inner shell calls, not line by line', () => {
+  const s = finalize([parseCodex(codexExecSession('dddddddd-0000-0000-0000-000000000001', [
+    ['event_msg', { type: 'item_completed', item: { type: 'CommandExecution', id: 'x', command: 'const r = await tools.shell_command({ command: "npm test" });\nreturn text(r);', exit_code: 0, aggregated_output: 'ok' } }],
+    ['event_msg', { type: 'item_completed', item: { type: 'CommandExecution', id: 'y', command: "@'\npytest\nimport os\n'@ | python -", exit_code: 0, aggregated_output: '' } }],
+  ]))]);
+  assert.equal(s.testRuns, 1);
 });
