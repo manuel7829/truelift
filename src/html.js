@@ -44,7 +44,7 @@ export function shareCardSvg(r) {
   const c = r.claims;
   const enough = c.judged >= MIN_CLAIMS_FOR_HEADLINE;
   const big = enough ? pct(c.backedRate) : `${c.judged}`;
-  const line1 = enough ? 'of my coding agent’s “done” claims' : `“done” ${c.judged === 1 ? 'claim' : 'claims'} checked so far.`;
+  const line1 = enough ? 'of my coding agents’ “done” claims' : `“done” ${c.judged === 1 ? 'claim' : 'claims'} checked so far.`;
   const line2 = enough ? 'were backed by a real check.' : 'Not enough for a verdict yet.';
   const rows = [
     ['backed', c.backed, '#22663F'],
@@ -66,6 +66,7 @@ export function shareCardSvg(r) {
 <text x="76" y="398" font-family="DM Sans" font-weight="700" font-size="36" fill="#1F2328">${esc(line1)}</text>
 <text x="76" y="446" font-family="DM Sans" font-weight="700" font-size="36" fill="#1F2328">${esc(line2)}</text>
 <text x="76" y="540" font-family="DM Sans" font-size="24" fill="#585C64">Last ${r.days} days · ${c.judged} ${c.judged === 1 ? 'claim' : 'claims'} checked locally, no code shared</text>
+<text x="1128" y="590" font-family="DM Sans" font-weight="700" font-size="24" fill="#1F2328" text-anchor="end">truelift.dev</text>
 <g transform="rotate(1.5 940 330)">
 <rect x="752" y="130" width="380" height="380" fill="#FBFBF7"/>
 <text x="942" y="182" font-family="Anonymous Pro" font-weight="700" font-size="24" fill="#1F2328" text-anchor="middle">AGENT RECEIPT</text>
