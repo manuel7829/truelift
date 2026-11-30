@@ -108,7 +108,8 @@ export function renderText(r) {
     L.push(`  no evidence in session  ${c.unbacked}`);
     L.push(`  contradicted (failed)   ${c.contradicted}`);
     L.push(`  unverified (result not visible: pipe, || or no exit code) ${c.unverified}`);
-    L.push(`  stale (code changed after last test) ${c.stale}`);
+    L.push(`  stale (code changed after the last check) ${c.stale}`);
+    if (c.no_edits) L.push(`  not counted: "done" with no code edits ${c.no_edits}`);
   }
   if (r.byModel.length) {
     L.push('');

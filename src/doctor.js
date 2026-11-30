@@ -3,6 +3,9 @@ import { shapeOfExecInput, exitShape, skeletonOfExecInput, skeletonOfExitLine } 
 import fs from 'node:fs';
 import { readText } from './readfile.js';
 import path from 'node:path';
+import os from 'node:os';
+// Roots are shown with the home folder as ~ and nothing after the agent's own folder name.
+const showRoot = (p) => String(p).replace(os.homedir(), '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/i, '~').replace(/^\/(home|Users)\/[^/]+/, '~');
 import { claudeProjectsDir, findTranscripts } from './store.js';
 import { codexDir, geminiDir, sources } from './scan.js';
 import { parseRaw, finalize } from './parse.js';
@@ -48,10 +51,10 @@ export function doctor() {
   ];
   for (const [name, root, list, parse] of roots) {
     log('');
-    log(`== ${name}: ${root} (${fs.existsSync(root) ? 'exists' : 'missing'})`);
+    log(`== ${name}: ${showRoot(root)} (${fs.existsSync(root) ? 'exists' : 'missing'})`);
     if (!fs.existsSync(root)) continue;
     let all = [];
-    try { all = list(); } catch (e) { log(`  listing failed: ${e.message}`); continue; }
+    try { all = list(); } catch (e) { log(`  listing failed: ${e.name || 'error'}`); continue; }
     log(`  transcript files found: ${all.length}`);
     let ok = 0, noId = 0, noTime = 0;
     const errors = [];
@@ -87,7 +90,7 @@ export function doctor() {
         }
         const s = finalize([r]);
         for (const c of s.claims) { m.claims++; m.verdicts[c.verdict] = (m.verdicts[c.verdict] || 0) + 1; }
-      } catch (e) { if (errors.length < 3) errors.push(`${path.basename(f)}: ${e.message}`); }
+      } catch (e) { if (errors.length < 3) errors.push(`${e.name || 'Error'}${/Node\.js 22\.15/.test(e.message) ? ' (needs Node.js 22.15+ to read .zst files)' : ''}`); }
     }
     log(`  parsed with session id + time: ${ok}, without session id: ${noId}, without time: ${noTime}, errors: ${all.length - ok - noId - noTime}`);
     for (const e of errors) log(`  error: ${e}`);
@@ -111,7 +114,7 @@ export function doctor() {
     if (all.length) {
       // Newest file by name (Codex names contain the date); fall back to last listed.
       const f = [...all].sort().at(-1);
-      log(`  record types in newest file (${path.basename(f)}):`);
+      log(`  record types in newest file (${/\.zst$/.test(f) ? 'compressed' : 'plain'}, ${f.match(/(\d{4}-\d{2})-\d{2}T/)?.[1] || 'undated'}):`);
       log('    ' + JSON.stringify(shape(f)));
       try {
         const r = parse(f);

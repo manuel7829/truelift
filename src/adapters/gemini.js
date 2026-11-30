@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hash } from '../parse.js';
 import { readText } from '../readfile.js';
-import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, commandKinds, commandResult, finish, textDeep } from './common.js';
+import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, shellEdit, commandKinds, commandResult, finish, textDeep } from './common.js';
 
 const EDIT_TOOLS = new Set(['replace', 'write_file', 'edit']);
 const contentText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('\n') : '');
@@ -88,6 +88,7 @@ export function parseGemini(file, { salt = '' } = {}) {
         const tts = typeof tc.timestamp === 'string' ? tc.timestamp : ts;
         if (EDIT_TOOLS.has(name) && tc.status !== 'error') editEvent(r, [args.file_path], tts);
         if (name === 'run_shell_command' && typeof args.command === 'string') {
+          shellEdit(r, String(args.command || ''), tts);
           const kinds = commandKinds(args.command);
           if (!kinds.length) continue;
           const out = textDeep(tc.result);
@@ -100,6 +101,9 @@ export function parseGemini(file, { salt = '' } = {}) {
       }
       assistantText(r, contentText(m.content), model, ts);
     }
+  }
+  if (!r.endedAt) { // no timestamps: fall back to the file's modification time
+    try { r.endedAt = r.startedAt = fs.statSync(file).mtime.toISOString(); } catch { /* keep null */ }
   }
   return finish(r);
 }

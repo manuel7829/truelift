@@ -1,8 +1,10 @@
+import fs from 'node:fs';
 // OpenAI Codex CLI rollout files: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl
 // Format checked against openai/codex source (Nov 2026): {"timestamp","type","payload"} per line.
 import { readText } from '../readfile.js';
-import { hash, unwrapShell } from '../parse.js';
-import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, commandKinds, commandResult, finish } from './common.js';
+import { hash, unwrapShell, SAFE_WORDS } from '../parse.js';
+import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, shellEdit, commandKinds, commandResult, finish } from './common.js';
+import { shellEditTargets, DOC_FILE_RE } from '../parse.js';
 
 const SHELL_TOOLS = new Set(['exec_command', 'shell', 'shell_command', 'local_shell', 'container.exec']);
 // Codex injects context as user messages; these are not prompts typed by the user.
@@ -67,10 +69,12 @@ export function customExecCommands(input) {
 }
 
 // Structure only: identifiers called and object keys, every literal replaced. Used by `doctor`.
+const SAFE_KEYS = new Set(['cmd', 'command', 'workdir', 'cwd', 'session_id', 'chars', 'yield_time_ms', 'max_output_tokens', 'timeout_ms', 'timeout', 'path', 'explanation', 'input', 'plan', 'args', 'script', 'shell']);
 export function skeletonOfExecInput(input) {
   const s = String(input ?? '');
-  const calls = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g)].map((m) => m[1]))].slice(0, 6);
-  const keys = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*)\s*:/g)].map((m) => m[1]))].slice(0, 6);
+  const calls = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g)].map((m) => m[1])
+    .map((c) => (/^tools\.\w+$/.test(c) || /^(text|JSON\.stringify|JSON\.parse|console\.log|if|for|while|exec|shell|run)$/.test(c) ? c : '*')))].slice(0, 6);
+  const keys = [...new Set([...s.matchAll(/([A-Za-z_$][\w$]*)\s*:/g)].map((m) => m[1]).filter((k) => SAFE_KEYS.has(k)))].slice(0, 6);
   const tpl = /\$`/.test(s) ? ' $`' : '';
   return `calls[${calls.join(',')}] keys[${keys.join(',')}]${tpl}`.slice(0, 160);
 }
@@ -111,7 +115,7 @@ function changePaths(changes) {
 // Structure only: first word(s) of each command segment, script names masked to their extension.
 const TWO_WORD = /^(python3?|python\.exe|py|npm|npx|pnpm|yarn|node|git|dotnet|cargo|go|uv|poetry|pip|pip3)$/i;
 export function commandHeads(cmd) {
-  const mask = (w) => (/[\\/:]/.test(w) || /\.\w{1,5}$/.test(w) ? '*' + ((w.match(/\.\w{1,5}$/) || [''])[0]) : /^-?[A-Za-z][\w-]{0,23}$/.test(w) ? w.toLowerCase() : '?');
+  const mask = (w) => (SAFE_WORDS.has(w.toLowerCase()) ? w.toLowerCase() : /\.\w{1,5}$/.test(w) && /^[^\s]*\.(py|js|mjs|ts|cmd|exe|ps1|bat|sh)$/i.test(w) ? '*' + w.match(/\.\w{1,5}$/)[0].toLowerCase() : '*');
   return unwrapShell(cmd).split(/\|\||&&|;|\||\n/).map((seg) => seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*))*/, '').split(/\s+/).filter(Boolean))
     .filter((t) => t.length).map((t) => (TWO_WORD.test(t[0]) && t[1] ? `${mask(t[0])} ${t[1].startsWith('-') ? t[1] + (t[2] ? ' ' + mask(t[2]) : '') : mask(t[1])}` : mask(t[0])));
 }
@@ -172,6 +176,7 @@ export function parseCodex(file, { salt = '' } = {}) {
           fnShell++;
           const cmd = commandString(args);
           if (/\bapply_patch\b/.test(cmd)) editEvent(r, patchFiles(cmd), ts);
+          shellEdit(r, cmd, ts);
           const kinds = commandKinds(cmd);
           if (kinds.length) pending.set(p.call_id || p.id, kinds);
         }
@@ -206,6 +211,8 @@ export function parseCodex(file, { salt = '' } = {}) {
     // Some Codex versions log the whole JS script of a code-mode call as the "command": read the shell calls inside it.
     const cmds = /\btools\.\w+\s*\(|^\s*(const|let|await|import)\b/m.test(c.cmd) ? customExecCommands(c.cmd) : [c.cmd];
     const kinds = cmds.flatMap((x) => commandKinds(x));
+    // Code written by the command counts as an edit at the command's position (before its result).
+    if (cmds.some((x) => shellEditTargets(x).some((f) => !DOC_FILE_RE.test(f)))) r.events.push({ t: 'edit', ts: c.ts || null, seq: c.seq - 0.5 });
     for (const x of cmds) for (const h of commandHeads(x)) r.format.heads[h] = (r.format.heads[h] || 0) + 1;
     if (kinds.length) commandResult(r, kinds, { exitCode: c.exit.code, output: c.exit.text, ts: c.ts, seq: c.seq });
   }
@@ -224,5 +231,8 @@ export function parseCodex(file, { salt = '' } = {}) {
   }
   if (r.sessionId) r.sessionId = 'codex:' + r.sessionId;
   if (r.parentId) r.parentId = 'codex:' + r.parentId;
+  if (!r.endedAt) { // no timestamps: fall back to the file's modification time
+    try { r.endedAt = r.startedAt = fs.statSync(file).mtime.toISOString(); } catch { /* keep null */ }
+  }
   return finish(r);
 }

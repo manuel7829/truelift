@@ -30,7 +30,7 @@ As a CLI straight from GitHub (reads the sessions you already have, no hook need
 npx github:manuel7829/truelift report --scan --html
 ```
 
-Requires Node.js 18+. No dependencies.
+Requires Node.js 18+ (Node.js 22.15+ to read compressed Codex sessions, `.jsonl.zst`). No dependencies.
 
 ## Supported agents
 
@@ -49,6 +49,8 @@ Codex and Gemini support is new and was built against each tool's source code (N
 | `truelift scan` | Reads existing sessions of all supported agents |
 | `truelift report [--days 7] [--html [file]] [--json] [--scan]` | Terminal report, optional self-contained HTML |
 | `truelift privacy` | Shows exactly what is stored |
+| `truelift sample [--n 20] [--verdict unbacked]` | Spot check: random claim sentences with their verdict, printed on your screen only (never stored or sent) |
+| `truelift doctor` | Diagnostics: which session files were found and how they were read. Structure only, no content, paths shown as `~` |
 
 ## How a claim is judged
 
@@ -56,13 +58,16 @@ TrueLift finds claims in the agent's last message of each turn (English and Germ
 
 | Verdict | Meaning |
 | --- | --- |
-| backed | A matching test run (or build, for "done"/"fixed"), commit or push happened after the last code edit and succeeded |
+| backed | A matching test run (or build / type check / lint, for "done"/"fixed"), commit or push happened after the last code edit and succeeded |
 | no evidence | Nothing matching ran |
-| contradicted | The matching run failed (exit code or failure counts in the output) |
-| unverified | The test's exit code was hidden, e.g. `npm test \| tail` or `pytest \|\| true`, and the output shows no failure |
-| stale | Tests ran, but code was edited afterwards |
+| contradicted | The matching run failed (exit code or a failure summary in the output) |
+| unverified | The result is not visible: the exit code was hidden (`npm test \| tail`, `pytest; echo done`, `pytest \|\| true`) or the agent's log has no exit code, and the output shows no failure |
+| stale | A matching check, commit or push ran, but code was edited afterwards |
+| no edits | A "done" with no code edit before it in the session. Shown separately, not counted in the percentage |
 
-Docs-only edits (`.md`, `.txt`, ...) don't require tests. Questions, negations ("tests are not passing yet") and conditionals ("once tests pass, I'll commit") are not claims. Work done by subagents counts toward the parent session.
+What counts as a check: test runners (npm/pnpm/yarn test, pytest, jest, vitest, go test, cargo test, node --test, ...), builds, type checks and linters (tsc, mypy, ruff, eslint). Syntax-only checks (`python -m py_compile`), `--version`, `--collect-only` and `--dry-run` do not count. Code edits include file edit tools and shell writes to code files (`sed -i`, `>`, `tee`, `Set-Content`).
+
+Docs-only edits (`.md`, `.txt`, ...) don't require tests. Questions, negations ("tests are not passing yet", "nothing committed or pushed"), quoted words, instructions ("verify that the tests pass") and conditionals ("once tests pass, I'll commit") are not claims. Run `truelift sample` to check the detection on your own sessions. Work done by subagents counts toward the parent session.
 
 **Limits, honestly:** "backed" means a check ran and passed, not that the code is correct. Claim detection is pattern-based and will miss some phrasings. The skill comparison is a correlation: sessions that use a skill may simply be different tasks. Measuring real effects needs a random holdout, which is the next step (field mode).
 
@@ -84,7 +89,7 @@ If any model in a session has no price, the cost is shown as n/a instead of gues
 
 1. Field mode: opt-in random holdout of a skill in a small share of sessions, to measure real effects instead of correlations
 2. Opt-in sharing of anonymous counts and a public ranking of which skills and models hold up in real projects
-3. Support for Codex, Gemini CLI and Cursor
+3. More agents (Cursor, Aider) and more languages for claim detection
 
 ## License
 

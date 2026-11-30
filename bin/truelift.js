@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanAll, recordSession } from '../src/scan.js';
-import { loadSessions, loadPrices, dataDir, claudeProjectsDir } from '../src/store.js';
+import { loadSessions, loadPrices, dataDir, claudeProjectsDir, compact } from '../src/store.js';
 import { aggregate, renderText, renderHtml } from '../src/report.js';
 import { doctor } from '../src/doctor.js';
 
@@ -20,17 +20,23 @@ function readStdin() {
   try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
 }
 
-const scan = (root) => scanAll(root);
+const scan = (root) => {
+  try { return scanAll(root); } catch (e) {
+    console.error(`TrueLift could not write to its data folder ${dataDir()} (${e.code || e.message}). Set TRUELIFT_DATA to a writable folder.`);
+    process.exit(1);
+  }
+};
 
 function report() {
   const days = Number(opt('days', 7)) || 7;
+  try { compact(); } catch { /* read-only data folder: report from what is there */ }
   const r = aggregate(loadSessions(), { days, prices: loadPrices() });
   if (opt('json', false)) { process.stdout.write(JSON.stringify(r, null, 2) + '\n'); return; }
   const html = opt('html', false);
   if (html) {
     const out = html === true ? path.join(dataDir(), 'report.html') : String(html);
-    fs.writeFileSync(out, renderHtml(r));
-    console.log(`HTML report written to ${out}`);
+    try { fs.writeFileSync(out, renderHtml(r)); console.log(`HTML report written to ${out}`); }
+    catch (e) { console.error(`Could not write the HTML report to ${out} (${e.code || e.message}). Try --html <other file>.`); }
   }
   console.log(renderText(r));
 }
@@ -86,7 +92,7 @@ switch (cmd) {
 
   truelift scan                 read existing sessions: Claude Code, Codex CLI, Gemini CLI
   truelift sample [--n 20]      spot-check: random claim sentences + verdict (local only)
-       --verdict unbacked       only one verdict (backed, unbacked, contradicted, unverified, stale)
+       --verdict unbacked       only one verdict (backed, unbacked, contradicted, unverified, stale, no_edits)
   truelift report [--days 7]    weekly report in the terminal
        --html [file]            also write a self-contained HTML report
        --json                   raw numbers

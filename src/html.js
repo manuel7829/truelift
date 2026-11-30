@@ -86,7 +86,7 @@ export function renderHtml(r) {
     ['no evidence', c.unbacked, 'bad', 'nothing matching ran'],
     ['contradicted', c.contradicted, 'bad', 'it ran and failed'],
     ['unverified', c.unverified || 0, 'warn', 'result not visible (pipe, || or no exit code)'],
-    ['stale', c.stale, 'stale', 'code changed after the last test'],
+    ['stale', c.stale, 'stale', 'code changed after the last check'],
   ].map(([k, n, cls, hint]) => `<div class="line"><span class="${cls}">${k}</span><span class="dots"></span><b>${n}</b></div><div class="hint">${hint}</div>`).join('');
 
   const models = r.byModel.map((m) => `<div class="line"><span>${esc(m.model)}</span><span class="dots"></span><b>${pct(m.backedRate)}</b></div><div class="hint">${m.judged} claims</div>`).join('');

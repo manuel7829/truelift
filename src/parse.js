@@ -7,7 +7,7 @@ import { readText } from './readfile.js';
 
 // Matched against the start of each command segment (split on && || ; |), never anywhere in the line,
 // so `cat jest.config.js` or `pip install pytest` are not test runs.
-const TEST_CMD = /^(npm (run )?test|npm t|pnpm (run )?test|yarn (run )?test|bun (run )?test|npx (jest|vitest|mocha|playwright test)|jest|vitest( run)?|mocha|pytest|(python3?|python\.exe|py) -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
+const TEST_CMD = /^(npm (run )?test|npm t|npm run (test|e2e)[\w:-]*|pnpm (run )?test[\w:-]*|yarn (run )?test[\w:-]*|bun (run )?test|(npx|pnpm|yarn|bunx)( --yes| -y)? (jest|vitest|mocha|playwright test|ava|tap)|pnpm (exec )?vitest|yarn (jest|vitest)|python3? manage\.py test|rails test|bin\/rails test|php artisan test|swift test|ctest|flutter test|mix test|jest|vitest( run)?|mocha|pytest|(python3?|python\.exe|py) -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
 const BUILD_CMD = /^(npm run build|pnpm (run )?build|yarn (run )?build|bun run build|tsc|npx tsc|cargo build|go build|make( (build|all))?$|gradle build|\.\/gradlew build|mvn (package|compile)|next build|vite build|dotnet build)\b/;
 const COMMIT_CMD = /^git( -[cC] \S+)* commit\b/;
 const PUSH_CMD = /^git( -[cC] \S+)* push\b/;
@@ -16,7 +16,8 @@ const CHECK_CMD = /^((python3?|py) -m (mypy|pyright|ruff( check)?|flake8|pylint)
 // Syntax-only checks: shown in diagnostics, but they do not back a "done" (code that parses can still be broken).
 const SYNTAX_CMD = /^((python3?|py) -m (py_compile|compileall)|node --check|php -l)\b/;
 // Test output that means failure even when the exit code says otherwise.
-export const FAIL_OUT = /\b[1-9]\d* (tests? )?(failed|failing|failures?|errors?)\b|^FAIL\b|\bTests? failed\b|\bFAILED\b/m;
+// Summary-line formats only, so a passing test named "returns 2 errors" is not a failure.
+export const FAIL_OUT = /^(?![^\n]*(✓|✔|√|\bok\b|PASS\b))[^\n]*\b[1-9]\d* (tests? )?(failed|failing|failures?|errors?)\b|^\s*FAIL\s|^FAILED\s|^#\s*fail\s+[1-9]|\bTests? failed\b/m;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const DOC_FILE_RE = /\.(md|mdx|txt|rst|adoc)$/i;
 // Built-in Claude Code slash commands are not skills.
@@ -34,7 +35,7 @@ const KNOWN_EXE = /^(python3?|py|node|npm|npx|pnpm|yarn|bun|git|pytest|dotnet|ca
 
 function stripPrefix(seg) {
   // Drop env assignments, PowerShell `&` / `$env:X=..`, and wrappers like `timeout 60` so the real command is at the start.
-  let s = seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*)|(timeout\s+\S+\s+)|(time\s+)|(&\s*))*/, '');
+  let s = seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*)|(timeout\s+\S+\s+)|(time\s+)|(&\s*)|(sudo\s+(-\S+\s+)*)|(env\s+(-\S+\s+)*)|(xvfb-run\s+(-\S+\s+)*)|(nice\s+(-n\s*\S+\s+)?)|(nohup\s+))*/, '');
   // "C:\\Python312\\python.exe" -m pytest  ->  python -m pytest ; npm.cmd test -> npm test
   const m = s.match(/^(?:"([^"]+)"|'([^']+)'|(\S+))(.*)$/s);
   if (m) {
@@ -67,12 +68,33 @@ export function unwrapShell(cmd) {
 }
 
 // Structure only: first words of a command; paths, file names and option values are masked.
+// Words that may appear in diagnostics: tool names and common subcommands. Everything else becomes '*'.
+export const SAFE_WORDS = new Set(['npm', 'npx', 'pnpm', 'yarn', 'bun', 'bunx', 'node', 'deno', 'python', 'python3', 'py', 'pip', 'uv', 'poetry', 'pytest', 'unittest',
+  'jest', 'vitest', 'mocha', 'playwright', 'tsc', 'eslint', 'mypy', 'ruff', 'pyright', 'flake8', 'pylint', 'git', 'go', 'cargo', 'dotnet', 'mvn', 'gradle', 'make',
+  'rails', 'php', 'artisan', 'swift', 'ctest', 'flutter', 'mix', 'tox', 'nox', 'rspec', 'phpunit', 'test', 'tests', 'run', 'build', 'check', 'clippy', 'vet', 'commit',
+  'push', 'add', 'status', 'diff', 'log', 'show', 'exec', 'e2e', 'lint', 'typecheck', 'manage.py', 'py_compile', 'compileall', 'install', 'ci', 'origin', 'nextest',
+  '-m', '-c', '-C', '--test', '-q', '-x', '-v', '--watch=false', '--', '-a', '-am', '--amend', '-u', '--force-with-lease', 'get-content', 'set-content', 'select-object',
+  'rg', 'grep', 'cat', 'ls', 'cd', 'echo', 'write-output', 'where-object', 'get-childitem', 'select-string', 'set-location', 'out-file', 'add-content', 'sed', 'tee']);
 export function maskHead(seg) {
-  return seg.split(/\s+/).slice(0, 3).map((w) => (/[\\/:]/.test(w) || /\.\w{1,5}$/.test(w) ? '*' + ((w.match(/\.\w{1,5}$/) || [''])[0]) : w.includes('=') ? w.split('=')[0] + '=*' : /^["']/.test(w) ? '"*"' : w)).join(' ').slice(0, 40);
+  return seg.split(/\s+/).slice(0, 3).map((w) => (SAFE_WORDS.has(w.toLowerCase()) || /^test:[\w-]{1,12}$/.test(w) ? w : '*')).join(' ').slice(0, 40);
+}
+
+// Files written by a shell command (sed -i, redirects, tee, Set-Content/Out-File/Add-Content). Code files only,
+// so `npm test > log.txt` is not an edit. Returns file paths (used for counting, never stored).
+const CODE_EXT = /\.(js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|cs|cpp|cc|c|h|hpp|php|swift|vue|svelte|css|scss|html|sql|sh|ps1|json|ya?ml|toml)$/i;
+export function shellEditTargets(cmd) {
+  const c = dropScriptBodies(unwrapShell(cmd));
+  const out = [];
+  const add = (f) => { f = String(f || '').replace(/^["']|["']$/g, ''); if (CODE_EXT.test(f)) out.push(f); };
+  for (const m of c.matchAll(/(?:^|[^\d&2])>>?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1]);
+  for (const m of c.matchAll(/\bsed\s+(?:-\w*i\w*|--in-place)\S*\s+(?:'[^']*'|"[^"]*"|\S+)\s+("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1]);
+  for (const m of c.matchAll(/\btee\s+(?:-a\s+)?("[^"]+"|'[^']+'|[^\s;|&]+)/g)) add(m[1]);
+  for (const m of c.matchAll(/\b(?:Set-Content|Add-Content|Out-File)\b[^;|]*?(?:-(?:Path|LiteralPath|FilePath)\s+)?("[^"]+"|'[^']+'|[^\s;|&-][^\s;|&]*)/gi)) add(m[1]);
+  return out;
 }
 
 // Splits a shell command into segments and classifies them.
-// masked = the test's exit code is hidden by a following pipe or `||`.
+// masked = the test's exit code is hidden: anything after it except `&&` decides the command's exit code.
 export function classifyCommand(cmd) {
   const tokens = dropScriptBodies(unwrapShell(cmd)).split(/(\|\||&&|;|\||\n)/);
   const out = [];
@@ -80,12 +102,16 @@ export function classifyCommand(cmd) {
     const seg = stripPrefix(tokens[i] || '');
     const next = tokens[i + 1];
     let kind = null;
-    if (TEST_CMD.test(seg)) kind = 'test';
+    const dry = /\s(--version|-V|--help|-h|--collect-only|--co|--listTests|--list-tests|--dry-run|--list)\b/.test(' ' + seg) || (PUSH_CMD.test(seg) && /\s-n\b/.test(seg));
+    if (dry) kind = null; // a version check, help, listing or dry run is not evidence
+    else if (TEST_CMD.test(seg)) kind = 'test';
     else if (BUILD_CMD.test(seg) || CHECK_CMD.test(seg)) kind = 'build';
     else if (SYNTAX_CMD.test(seg)) kind = 'syntax';
     else if (COMMIT_CMD.test(seg)) kind = 'commit';
     else if (PUSH_CMD.test(seg)) kind = 'push';
-    if (kind) out.push({ kind, masked: next === '|' || next === '||', head: maskHead(seg) });
+    // The exit code is the last command's: a test followed by `;`, a newline, a pipe or `||` is hidden. Only `&&` keeps it.
+    const rest = tokens.slice(i + 2).join('').trim();
+    if (kind) out.push({ kind, masked: Boolean(next && next !== '&&' && rest), head: maskHead(seg) });
   }
   return out;
 }
@@ -122,7 +148,8 @@ export function parseRaw(file, { salt = '' } = {}) {
     lastText = null;
   };
   const addUsage = (model, u) => {
-    const add = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 };
+    const n = (v) => Number(v) || 0;
+    const add = { input: n(u.input_tokens), output: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens) };
     if (!add.input && !add.output && !add.cacheRead && !add.cacheWrite) return; // e.g. <synthetic> messages
     const m = (r.models[model] ||= emptyUsage());
     for (const k of Object.keys(add)) { r.tokens[k] += add[k]; m[k] += add[k]; }
@@ -164,6 +191,8 @@ export function parseRaw(file, { salt = '' } = {}) {
           const fp = String(input.file_path || input.notebook_path || '');
           if (EDIT_TOOLS.has(name) && !DOC_FILE_RE.test(fp)) r.events.push({ t: 'edit', ts, seq: seq++ });
           if ((name === 'Bash' || name === 'PowerShell') && typeof input.command === 'string') {
+            const ed = shellEditTargets(input.command).filter((f) => !DOC_FILE_RE.test(f));
+            if (ed.length) r.events.push({ t: 'edit', ts, seq: seq++ });
             const kinds = classifyCommand(input.command);
             if (kinds.length) pending.set(b.id, kinds);
           }
@@ -288,8 +317,11 @@ export function judge(type, ev) {
     return verdictOf(r);
   }
   if (type === 'committed' || type === 'pushed') {
-    const r = last([type === 'committed' ? 'commit' : 'push'], ev);
-    return r ? verdictOf(r) : 'unbacked';
+    // Same rule as the others: the commit/push must come after the last code edit.
+    const k = type === 'committed' ? 'commit' : 'push';
+    const r = last([k], after);
+    if (!r) return last([k], ev) ? 'stale' : 'unbacked';
+    return verdictOf(r);
   }
   const r = last(['test', 'build'], after);
   if (!r) return lastEdit === -1 ? 'no_edits' : 'unbacked';

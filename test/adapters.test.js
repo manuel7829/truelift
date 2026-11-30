@@ -293,3 +293,48 @@ test('claim detection: quoted words and negated bare lists (second real-session 
     ['Committed successfully with your exact message:', ['committed']], ['DNS freigegeben und fertig', ['done']], ['Erledigt.', ['done']]];
   for (const [t, want] of yes) assert.deepEqual(d(t), want, t);
 });
+
+// ---- Findings from the independent review ----
+test('review: `;` after a test hides its exit code; dry runs and version checks are not evidence', async () => {
+  const { classifyCommand: c } = await import('../src/parse.js');
+  const k = (x) => c(x).map((y) => y.kind + (y.masked ? '(masked)' : ''));
+  assert.deepEqual(k('npm test > /tmp/log 2>&1; echo finished'), ['test(masked)']);
+  assert.deepEqual(k('pytest; exit 0'), ['test(masked)']);
+  assert.deepEqual(k('npm test && git commit -m x'), ['test', 'commit']);
+  for (const x of ['jest --version', 'pytest --collect-only', 'npm test -- --listTests', 'git commit --dry-run -m x', 'git push --dry-run', 'git push -n origin']) assert.deepEqual(k(x), [], x);
+  for (const x of ['sudo npm test', 'env CI=1 npm test', 'npx --yes jest', 'yarn jest', 'pnpm vitest run', 'npm run e2e', 'python manage.py test', 'php artisan test']) assert.deepEqual(k(x), ['test'], x);
+});
+
+test('review: a commit before the last edit does not back "committed"; shell writes count as edits', () => {
+  let i = 0;
+  const f = jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '30', 'rollout-2026-11-30T10-00-00-abababab-0000-0000-0000-000000000001.jsonl'), [
+    cx('session_meta', { id: 'rv1', cwd: '/p' }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] }, i++),
+    cx('response_item', { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: 'git commit -m x' }), call_id: 'c1' }, i++),
+    cx('response_item', { type: 'function_call_output', call_id: 'c1', output: 'Process exited with code 0' }, i++),
+    cx('response_item', { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: "sed -i 's/a/b/' src/app.py" }), call_id: 'c2' }, i++),
+    cx('response_item', { type: 'function_call_output', call_id: 'c2', output: 'Process exited with code 0' }, i++),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'I committed the changes. The bug is fixed.' }] }, i++),
+  ]);
+  const v = verdicts(finalize([parseCodex(f)]));
+  assert.equal(v.committed, 'stale');
+  assert.equal(v.done, 'unbacked'); // sed -i edit makes this checkable instead of no_edits
+});
+
+test('review: summary-only failure detection; claim phrasings and non-claims', async () => {
+  const { FAIL_OUT } = await import('../src/parse.js');
+  assert.equal(FAIL_OUT.test('✓ returns 2 errors for invalid input\n10 passing'), false);
+  assert.equal(FAIL_OUT.test('Tests: 2 failed, 10 passed'), true);
+  const { detectClaims: d } = await import('../src/claims.js');
+  for (const t of ['Run `npm test` and check that all tests pass.', 'Verify that the tests pass.', 'Remaining: make the tests pass.', 'Some tests pass, 3 fail.',
+    '3 tests fail, 5 pass.', '5 passed, 3 errors', 'The PR was already pushed by Alice', 'Hopefully that works now']) assert.deepEqual(d(t), [], t);
+  for (const [t, w] of [['All tests passed.', 'tests_pass'], ['Tests passed successfully.', 'tests_pass'], ['All checks are green', 'tests_pass'], ['Finished.', 'done'],
+    ['Implemented the feature', 'done'], ['Umgesetzt.', 'done'], ['Alle Tests laufen.', 'tests_pass']]) assert.ok(d(t).includes(w), t);
+});
+
+test('review: diagnostics mask arguments and identifiers', async () => {
+  const { maskHead } = await import('../src/parse.js');
+  const { skeletonOfExecInput, commandHeads } = await import('../src/adapters/codex.js');
+  const out = [maskHead('pytest tests_acmecorp_billing'), skeletonOfExecInput('await acmeBilling({ secretKey: "x", cmd: "D:/acme" })'), ...commandHeads('python acme_tool.py; node acme.js')].join(' ');
+  assert.doesNotMatch(out, /acme|secret|D:/i);
+});

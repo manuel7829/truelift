@@ -36,9 +36,12 @@ export function saveSession(s) {
 }
 
 // Rewrites the file with one line per session (keeps it small after many re-scans).
+// Atomic: write a temp file and rename, so a concurrent append is never half-overwritten.
 export function compact() {
   const all = loadSessions();
-  fs.writeFileSync(file(), all.map((s) => JSON.stringify(s)).join('\n') + (all.length ? '\n' : ''));
+  const tmp = `${file()}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, all.map((s) => JSON.stringify(s)).join('\n') + (all.length ? '\n' : ''));
+  fs.renameSync(tmp, file());
   return all.length;
 }
 

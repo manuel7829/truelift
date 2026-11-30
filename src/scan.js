@@ -81,7 +81,17 @@ export function recordSession(transcriptPath) {
     const sub = path.join(dir, main.sessionId, 'subagents');
     if (fs.existsSync(sub)) for (const f of fs.readdirSync(sub)) if (f.endsWith('.jsonl')) candidates.push(path.join(sub, f));
   }
-  for (const f of fs.readdirSync(dir)) if (/^agent-.*\.jsonl$/.test(f)) candidates.push(path.join(dir, f));
+  // Older layout: agent-*.jsonl next to the transcript. Only parse files that mention this session id in their first 4 KB.
+  for (const f of fs.readdirSync(dir)) {
+    if (!/^agent-.*\.jsonl$/.test(f) || !main.sessionId) continue;
+    try {
+      const fd = fs.openSync(path.join(dir, f), 'r');
+      const buf = Buffer.alloc(4096);
+      const n = fs.readSync(fd, buf, 0, 4096, 0);
+      fs.closeSync(fd);
+      if (buf.subarray(0, n).toString('utf8').includes(main.sessionId)) candidates.push(path.join(dir, f));
+    } catch { /* skip */ }
+  }
   for (const f of candidates) {
     if (f === transcriptPath) continue;
     try {
@@ -89,7 +99,6 @@ export function recordSession(transcriptPath) {
       if (r.sessionId && r.sessionId === main.sessionId) raws.push(r);
     } catch { /* skip */ }
   }
-  const ok = saveSession(finalize(raws));
-  compact();
-  return ok;
+  // Append only; compaction happens in `scan`/`report`, never inside the hook (no rewrite races between sessions).
+  return saveSession(finalize(raws));
 }

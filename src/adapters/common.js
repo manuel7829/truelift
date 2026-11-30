@@ -1,6 +1,6 @@
 // Shared building blocks for non-Claude agent adapters. Each adapter returns the same "raw" shape as parseRaw().
 import { detectClaims, detectClaimSentences, sampling } from '../claims.js';
-import { classifyCommand, FAIL_OUT, DOC_FILE_RE, emptyUsage } from '../parse.js';
+import { classifyCommand, shellEditTargets, FAIL_OUT, DOC_FILE_RE, emptyUsage } from '../parse.js';
 
 export function newRaw(agent) {
   return {
@@ -21,7 +21,7 @@ export function touchTime(r, ts) {
 export function addUsage(r, model, add) {
   if (!add.input && !add.output && !add.cacheRead && !add.cacheWrite) return;
   const m = (r.models[model || 'unknown'] ||= emptyUsage());
-  for (const k of Object.keys(add)) { r.tokens[k] += add[k] || 0; m[k] += add[k] || 0; }
+  for (const k of Object.keys(add)) { const v = Number(add[k]) || 0; r.tokens[k] += v; m[k] += v; }
 }
 
 export function userPrompt(r) {
@@ -48,6 +48,8 @@ export function editEvent(r, filePaths, ts) {
 }
 
 export const commandKinds = (cmd) => classifyCommand(cmd);
+// A shell command that writes code files (sed -i, >, tee, Set-Content) is a code edit.
+export function shellEdit(r, cmd, ts) { const f = shellEditTargets(cmd); if (f.length) editEvent(r, f, ts); }
 
 // Records the result of a shell command that ran tests/builds/commits.
 // exitCode: number, or null when the output doesn't say (still running, truncated).
