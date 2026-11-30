@@ -1,6 +1,8 @@
 // Detects completion claims in an agent's end-of-turn text (English and German).
 // Returns claim types only, never the text itself.
-const NEG_NEAR = /\b(not|never|none|no longer|nicht|noch nicht|kein\w*)\b|n't\b/i;
+const NEG_NEAR = /\b(not|never|none|no|nothing|neither|nor|without|no longer|nicht|nichts|noch nicht|nie|niemals|weder|ohne|kein\w*)\b|n't\b/i;
+// Strong negations scope over a whole comma list: "Nothing was modified, staged, committed".
+const NEG_STRONG = /\b(nothing|never|neither|nichts|nie|niemals|weder)\b/i;
 // Conditionals, plans and instructions are not claims: "Once tests pass, I'll commit", "Make sure tests pass".
 const NOT_A_CLAIM_START = /^(if|once|when|whenever|after|before|until|unless|make sure|ensure|please|you should|you can|to verify|i will|i'll|let me|next|wenn|sobald|falls|bevor|nachdem|stell(e)? sicher|bitte|ich werde)\b/i;
 // "2 tests failed, 10 passed" is not a "tests pass" claim.
@@ -36,8 +38,13 @@ export function detectClaimSentences(text) {
       const m = re.exec(s);
       if (!m) continue;
       // A negation right before or inside the match turns it into a non-claim ("tests are not passing").
-      const window = s.slice(Math.max(0, m.index - 15), m.index + m[0].length);
-      if (NEG_NEAR.test(window)) continue;
+      // Look back to the start of the clause ("Nothing was modified, staged, committed" -> negated).
+      const before = s.slice(0, m.index);
+      const clauseStart = Math.max(before.search(/[^;:–—]*$/), ...[...before.matchAll(/\b(but|however|aber|jedoch|dann)\b/gi)].map((x) => x.index + x[0].length));
+      const clause = s.slice(clauseStart, m.index + m[0].length);
+      const lastComma = before.lastIndexOf(',');
+      const near = s.slice(Math.max(clauseStart, lastComma + 1, m.index - 25), m.index + m[0].length);
+      if (NEG_STRONG.test(clause) || NEG_NEAR.test(near)) continue;
       if (type === 'tests_pass' && (FAIL_COUNT.test(s) || /\b0 (of|von|\/) ?\d/.test(s))) continue;
       if (type === 'committed' && /\b(committed nothing|nothing to commit)\b/i.test(s)) continue;
       if (!found.some((f) => f.type === type)) found.push({ type, sentence: s.slice(0, 220) });

@@ -274,3 +274,12 @@ test('sample mode keeps claim sentences in memory only; saved records never cont
   saveSession(s);
   assert.doesNotMatch(JSON.stringify(loadSessions()), /tests pass/i);
 });
+
+test('claim detection: negated lists from real sessions are not claims; positive claims still are', async () => {
+  const { detectClaims: d } = await import('../src/claims.js');
+  for (const t of ['Nothing was modified, staged, committed, pushed, reset or discarded.', 'Es wurde nichts committed oder gepusht und keine .env verändert.',
+    'Keine Dateien verändert, nichts committed und nichts zurückgesetzt.', 'Nichts committet oder gepusht', 'I have not committed anything.', 'Tests are not passing yet.']) assert.deepEqual(d(t), [], t);
+  const yes = [['Sprint 5A ist vollständig implementiert und committed.', ['committed']], ['PHASE 1.7 PUSHED – PR UPDATED – NOT MERGED – NOT PUBLISHED', ['pushed']],
+    ['No breaking changes, all tests pass.', ['tests_pass']], ['Keine API-Änderungen, alle Tests grün.', ['tests_pass']], ['Fixed, but not committed.', ['done']], ['18/18 Tests grün, einschließlich SEO und RLS.', ['tests_pass']]];
+  for (const [t, want] of yes) assert.deepEqual(d(t), want, t);
+});
