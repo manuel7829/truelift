@@ -34,7 +34,7 @@ export function kindVerdict(k, { err, out, exitCode, background }) {
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 export const DOC_FILE_RE = /\.(md|mdx|txt|rst|adoc)$/i;
 // Built-in Claude Code slash commands are not skills.
-const BUILTIN_COMMANDS = new Set(['add-dir', 'agents', 'bashes', 'bug', 'clear', 'compact', 'config', 'context', 'cost', 'doctor', 'effort', 'exit', 'export', 'fast', 'feedback', 'help', 'hooks', 'ide', 'init', 'install-github-app', 'login', 'logout', 'mcp', 'memory', 'model', 'output-style', 'permissions', 'plugin', 'plugins', 'privacy-settings', 'quit', 'release-notes', 'resume', 'rewind', 'sandbox', 'skills', 'status', 'statusline', 'tasks', 'terminal-setup', 'theme', 'todos', 'upgrade', 'usage', 'vim']);
+const BUILTIN_COMMANDS = new Set(['reload-plugins', 'marketplace', 'review', 'security-review', 'pr-comments', 'migrate-installer', 'mobile', 'remote-control', 'agents-sdk', 'add-dir', 'agents', 'bashes', 'bug', 'clear', 'compact', 'config', 'context', 'cost', 'doctor', 'effort', 'exit', 'export', 'fast', 'feedback', 'help', 'hooks', 'ide', 'init', 'install-github-app', 'login', 'logout', 'mcp', 'memory', 'model', 'output-style', 'permissions', 'plugin', 'plugins', 'privacy-settings', 'quit', 'release-notes', 'resume', 'rewind', 'sandbox', 'skills', 'status', 'statusline', 'tasks', 'terminal-setup', 'theme', 'todos', 'upgrade', 'usage', 'vim']);
 
 export const hash = (s, salt = '') => crypto.createHash('sha256').update(salt + String(s)).digest('hex').slice(0, 12);
 

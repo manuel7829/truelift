@@ -44,7 +44,7 @@ export function shareCardSvg(r) {
   const c = r.claims;
   const enough = c.judged >= MIN_CLAIMS_FOR_HEADLINE;
   const big = enough ? pct(c.backedRate) : `${c.judged}`;
-  const line1 = enough ? 'of my coding agent’s “done” claims' : '“done” claims checked so far.';
+  const line1 = enough ? 'of my coding agent’s “done” claims' : `“done” ${c.judged === 1 ? 'claim' : 'claims'} checked so far.`;
   const line2 = enough ? 'were backed by a real check.' : 'Not enough for a verdict yet.';
   const rows = [
     ['backed', c.backed, '#22663F'],
@@ -65,7 +65,7 @@ export function shareCardSvg(r) {
 <text x="72" y="${enough ? 330 : 320}" font-family="Archivo Black" font-size="${enough ? 190 : 150}" fill="#1F2328" letter-spacing="-6">${esc(big)}</text>
 <text x="76" y="398" font-family="DM Sans" font-weight="700" font-size="36" fill="#1F2328">${esc(line1)}</text>
 <text x="76" y="446" font-family="DM Sans" font-weight="700" font-size="36" fill="#1F2328">${esc(line2)}</text>
-<text x="76" y="540" font-family="DM Sans" font-size="24" fill="#585C64">Last ${r.days} days · ${c.judged} claims checked locally, no code shared</text>
+<text x="76" y="540" font-family="DM Sans" font-size="24" fill="#585C64">Last ${r.days} days · ${c.judged} ${c.judged === 1 ? 'claim' : 'claims'} checked locally, no code shared</text>
 <g transform="rotate(1.5 940 330)">
 <rect x="752" y="130" width="380" height="380" fill="#FBFBF7"/>
 <text x="942" y="182" font-family="Anonymous Pro" font-weight="700" font-size="24" fill="#1F2328" text-anchor="middle">AGENT RECEIPT</text>
@@ -89,7 +89,7 @@ export function renderHtml(r) {
     ['stale', c.stale, 'stale', 'code changed after the last check'],
   ].map(([k, n, cls, hint]) => `<div class="line"><span class="${cls}">${k}</span><span class="dots"></span><b>${n}</b></div><div class="hint">${hint}</div>`).join('');
 
-  const models = r.byModel.map((m) => `<div class="line"><span>${esc(m.model)}</span><span class="dots"></span><b>${pct(m.backedRate)}</b></div><div class="hint">${m.judged} claims</div>`).join('');
+  const models = r.byModel.map((m) => `<div class="line"><span>${esc(m.model)}</span><span class="dots"></span><b>${pct(m.backedRate)}</b></div><div class="hint">${m.judged} ${m.judged === 1 ? 'claim' : 'claims'}</div>`).join('');
   const cmp = (list) => list.map((s) => `<div class="line"><span>${esc(s.name)}</span><span class="dots"></span><b>${s.with.n}×</b></div><div class="hint">${s.enough
     ? `tokens ${sign(s.tokenDelta)} vs. without · backed ${pct(s.with.backedRate)} vs. ${pct(s.without.backedRate)}`
     : `too little data for a comparison (needs ${r.minN}+ sessions with and without)`}</div>`).join('');
@@ -134,7 +134,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
   <div class="center head">AGENT RECEIPT</div>
   <div class="center sub">last ${r.days} days · ${esc(r.generatedAt.slice(0, 10))}</div>
   <div class="center big">${c.judged ? pct(c.backedRate) : '–'}</div>
-  <div class="center bigsub">of ${c.judged} “done” claims were backed by a real check</div>
+  <div class="center bigsub">of ${c.judged} “done” ${c.judged === 1 ? 'claim was' : 'claims were'} backed by a real check</div>
   <div class="stampwrap"><span class="stamp ${stamp.cls}">${stamp.text}</span></div>
   <div class="cut"></div>
   <h2>Claims</h2>${verdictRows}

@@ -448,3 +448,9 @@ test('final: claim edge cases', async () => {
   for (const [t, w] of [["It's committed but not pushed.", 'committed'], ['Nothing is broken, all tests pass.', 'tests_pass'], ['The feature is implemented.', 'done'], ['Push ist durch.', 'pushed'], ['Läuft.', 'done']]) assert.ok(d(t).includes(w), t);
   for (const t of ['The user committed to delivering by Friday.', 'CI pushed the image to the registry.', 'The PR was pushed by CI automatically.', "I'm not sure, but all tests pass.", 'The cache is implemented as an LRU.']) assert.deepEqual(d(t), [], t);
 });
+
+test('plugin run: "Commit: <sha>" is a commit claim; /reload-plugins is not a skill', async () => {
+  const { detectClaims: d } = await import('../src/claims.js');
+  assert.deepEqual(d('Commit: 9040a85 auf master mit der Nachricht „Add add()“.'), ['committed']);
+  assert.deepEqual(d('commit 1234 is bad'), []);
+});
