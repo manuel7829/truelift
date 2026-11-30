@@ -1,0 +1,86 @@
+// Shared building blocks for non-Claude agent adapters. Each adapter returns the same "raw" shape as parseRaw().
+import { detectClaims } from '../claims.js';
+import { classifyCommand, FAIL_OUT, DOC_FILE_RE, emptyUsage } from '../parse.js';
+
+export function newRaw(agent) {
+  return {
+    agent, sessionId: null, parentId: null, project: null, startedAt: null, endedAt: null,
+    models: {}, tokens: emptyUsage(), prompts: 0, toolCalls: 0, toolErrors: 0,
+    skills: new Set(), mcpServers: new Set(), testRuns: 0, testFails: 0, testMasked: 0, builds: 0,
+    parseErrors: 0, lines: 0, sidechainLines: 0, sidechainOnly: false,
+    events: [], claims: [], _seq: 0, _lastText: null,
+  };
+}
+
+export function touchTime(r, ts) {
+  if (typeof ts !== 'string') return;
+  if (!r.startedAt || ts < r.startedAt) r.startedAt = ts;
+  if (!r.endedAt || ts > r.endedAt) r.endedAt = ts;
+}
+
+export function addUsage(r, model, add) {
+  if (!add.input && !add.output && !add.cacheRead && !add.cacheWrite) return;
+  const m = (r.models[model || 'unknown'] ||= emptyUsage());
+  for (const k of Object.keys(add)) { r.tokens[k] += add[k] || 0; m[k] += add[k] || 0; }
+}
+
+export function userPrompt(r) {
+  closeTurn(r);
+  r.prompts++;
+}
+
+export function assistantText(r, text, model, ts) {
+  if (typeof text !== 'string' || !text.trim()) return;
+  r._lastText = { types: detectClaims(text), model: model || 'unknown', ts: ts || null, seq: r._seq++ };
+}
+
+export function closeTurn(r) {
+  const t = r._lastText;
+  if (t) for (const type of t.types) r.claims.push({ type, model: t.model, ts: t.ts, seq: t.seq });
+  r._lastText = null;
+}
+
+export function editEvent(r, filePaths, ts) {
+  const paths = (filePaths || []).filter(Boolean);
+  // Docs-only edits don't need tests to back a "done". Unknown paths count as code edits.
+  if (paths.length && paths.every((p) => DOC_FILE_RE.test(p))) return;
+  r.events.push({ t: 'edit', ts: ts || null, seq: r._seq++ });
+}
+
+export const commandKinds = (cmd) => classifyCommand(cmd);
+
+// Records the result of a shell command that ran tests/builds/commits.
+// exitCode: number, or null when the output doesn't say (still running, truncated).
+export function commandResult(r, kinds, { exitCode, output, failed, ts }) {
+  const err = failed === true || (typeof exitCode === 'number' && exitCode !== 0);
+  if (err) r.toolErrors++;
+  for (const k of kinds) {
+    let ok = !err;
+    if (k.kind === 'test') {
+      if (FAIL_OUT.test(output || '')) ok = false;
+      else if (!err && (k.masked || exitCode === null)) ok = null; // exit code hidden or unknown: unverified
+      r.testRuns++;
+      if (ok === false) r.testFails++;
+      if (ok === null) r.testMasked++;
+    } else if (!err && exitCode === null) {
+      ok = null;
+    }
+    if (k.kind === 'build') r.builds++;
+    r.events.push({ t: k.kind, ok, ts: ts || null, seq: r._seq++ });
+  }
+}
+
+export function finish(r) {
+  closeTurn(r);
+  delete r._seq; delete r._lastText;
+  return r;
+}
+
+// Collects all text from nested tool results (strings, {text}, {output}, arrays).
+export function textDeep(v, depth = 0) {
+  if (v == null || depth > 6) return '';
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return v.map((x) => textDeep(x, depth + 1)).join('\n');
+  if (typeof v === 'object') return Object.values(v).map((x) => textDeep(x, depth + 1)).join('\n');
+  return '';
+}

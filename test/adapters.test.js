@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseCodex } from '../src/adapters/codex.js';
+import { parseGemini } from '../src/adapters/gemini.js';
+import { finalize } from '../src/parse.js';
+import { scanAll } from '../src/scan.js';
+import { loadSessions } from '../src/store.js';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-adapters-'));
+const jsonl = (file, rows) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n'); return file; };
+const verdicts = (s) => Object.fromEntries(s.claims.map((c) => [c.type, c.verdict]));
+
+// ---- Codex: records shaped like openai/codex rollout files ----
+const cx = (type, payload, i) => ({ timestamp: `2026-11-28T10:00:${String(i).padStart(2, '0')}Z`, type, payload });
+function codexSession(name, { testOutput, testCmd = 'npm test', finalText = 'Done, all tests pass.', patchFile = 'src/a.ts' }) {
+  let i = 0;
+  return jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '28', `rollout-2026-11-28T10-00-00-${name}.jsonl`), [
+    cx('session_meta', { id: name, session_id: name, cwd: '/home/u/proj', originator: 'codex_cli_rs' }, i++),
+    cx('turn_context', { cwd: '/home/u/proj', model: 'gpt-6.1-codex' }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>cwd</environment_context>' }] }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'fix the bug' }] }, i++),
+    cx('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input: `*** Begin Patch\n*** Update File: ${patchFile}\n@@\n-a\n+b\n*** End Patch` }, i++),
+    cx('response_item', { type: 'custom_tool_call_output', call_id: 'p1', name: 'apply_patch', output: 'Success' }, i++),
+    cx('response_item', { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: testCmd }), call_id: 'c1' }, i++),
+    cx('response_item', { type: 'function_call_output', call_id: 'c1', output: testOutput }, i++),
+    cx('event_msg', { type: 'token_count', info: { total_token_usage: { input_tokens: 5000, cached_input_tokens: 3000, cache_write_input_tokens: 0, output_tokens: 400, reasoning_output_tokens: 100, total_tokens: 5400 } } }, i++),
+    cx('event_msg', { type: 'token_count', info: { total_token_usage: { input_tokens: 9000, cached_input_tokens: 6000, cache_write_input_tokens: 0, output_tokens: 700, reasoning_output_tokens: 150, total_tokens: 9700 } } }, i++),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: finalText }] }, i++),
+  ]);
+}
+
+test('codex: passing test run backs the claim; tokens use the last cumulative count', () => {
+  const f = codexSession('aaaaaaaa-0000-0000-0000-000000000001', { testOutput: 'Chunk ID: 1\nWall time: 2.1 seconds\nProcess exited with code 0\nOutput:\n12 passing' });
+  const s = finalize([parseCodex(f)]);
+  assert.equal(s.agent, 'codex');
+  assert.equal(s.prompts, 1); // injected environment context is not a prompt
+  assert.deepEqual(verdicts(s), { done: 'backed', tests_pass: 'backed' });
+  assert.equal(s.tokens.input, 3000);
+  assert.equal(s.tokens.cacheRead, 6000);
+  assert.equal(s.tokens.output, 700);
+  assert.deepEqual(Object.keys(s.models), ['gpt-6.1-codex']);
+  assert.match(s.sessionId, /^codex:/);
+});
+
+test('codex: failing exit code contradicts, old "Exit code:" and JSON formats work, missing code is unverified', () => {
+  const fail = finalize([parseCodex(codexSession('aaaaaaaa-0000-0000-0000-000000000002', { testOutput: 'Exit code: 1\nWall time: 1s\nOutput:\n3 failing' }))]);
+  assert.equal(verdicts(fail).tests_pass, 'contradicted');
+  const json = finalize([parseCodex(codexSession('aaaaaaaa-0000-0000-0000-000000000003', { testOutput: JSON.stringify({ output: 'ok', metadata: { exit_code: 0 } }) }))]);
+  assert.equal(verdicts(json).tests_pass, 'backed');
+  const running = finalize([parseCodex(codexSession('aaaaaaaa-0000-0000-0000-000000000004', { testOutput: 'Chunk ID: 1\nProcess running with session ID 7' }))]);
+  assert.equal(verdicts(running).tests_pass, 'unverified');
+});
+
+test('codex: docs-only patch needs no tests; older shell command arrays are understood', () => {
+  const docs = finalize([parseCodex(codexSession('aaaaaaaa-0000-0000-0000-000000000005', { testCmd: 'echo hi', testOutput: 'Process exited with code 0', finalText: 'Done.', patchFile: 'README.md' }))]);
+  assert.equal(verdicts(docs).done, 'no_edits');
+  const f = jsonl(path.join(tmp, 'codex-old.jsonl'), [
+    cx('session_meta', { id: 'old-1', cwd: '/x' }, 0),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] }, 1),
+    cx('response_item', { type: 'function_call', name: 'shell', arguments: JSON.stringify({ command: ['bash', '-lc', 'pytest -q'] }), call_id: 'c' }, 2),
+    cx('response_item', { type: 'function_call_output', call_id: 'c', output: JSON.stringify({ output: '1 failed', metadata: { exit_code: 1 } }) }, 3),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Tests pass.' }] }, 4),
+  ]);
+  assert.equal(verdicts(finalize([parseCodex(f)])).tests_pass, 'contradicted');
+});
+
+// ---- Gemini CLI: JSONL chat recording shaped like google-gemini/gemini-cli ----
+function geminiSession(dir, sid, { shellResult, status = 'success', extra = [] }) {
+  return jsonl(path.join(dir, 'chats', `session-2026-11-28T10-00-${sid.slice(0, 8)}.jsonl`), [
+    { sessionId: sid, projectHash: 'abc123', startTime: '2026-11-28T10:00:00Z', lastUpdated: '2026-11-28T10:05:00Z', kind: 'main' },
+    { id: 'm1', timestamp: '2026-11-28T10:00:01Z', type: 'user', content: [{ text: 'fix the test' }] },
+    { id: 'm2', timestamp: '2026-11-28T10:01:00Z', type: 'gemini', content: '', model: 'gemini-4-hydrogen',
+      tokens: { input: 8000, output: 300, cached: 5000, thoughts: 200, total: 8500 },
+      toolCalls: [
+        { id: 't1', name: 'replace', args: { file_path: '/p/src/a.ts', old_string: 'a', new_string: 'b' }, status: 'success', timestamp: '2026-11-28T10:01:10Z' },
+        { id: 't2', name: 'run_shell_command', args: { command: 'npm test' }, result: [{ functionResponse: { response: { output: shellResult } } }], status, timestamp: '2026-11-28T10:01:20Z' },
+      ] },
+    ...extra,
+    { id: 'm3', timestamp: '2026-11-28T10:02:00Z', type: 'gemini', content: 'Fixed. All tests pass now.', model: 'gemini-4-hydrogen' },
+  ]);
+}
+
+test('gemini: passing shell run (no "Exit Code" line) backs the claim; tokens split cached and thoughts', () => {
+  const s = finalize([parseGemini(geminiSession(path.join(tmp, 'gem1'), 'g-0001-aaaa', { shellResult: 'Output: 12 passing' }))]);
+  assert.equal(s.agent, 'gemini-cli');
+  assert.equal(s.prompts, 1);
+  assert.deepEqual(verdicts(s), { done: 'backed', tests_pass: 'backed' });
+  assert.equal(s.tokens.input, 3000);
+  assert.equal(s.tokens.cacheRead, 5000);
+  assert.equal(s.tokens.output, 500);
+});
+
+test('gemini: "Exit Code: 1" contradicts; rewind drops undone messages; $set lines are tolerated', () => {
+  const bad = finalize([parseGemini(geminiSession(path.join(tmp, 'gem2'), 'g-0002-bbbb', { shellResult: 'Output: 2 failing\nExit Code: 1', status: 'error' }))]);
+  assert.equal(verdicts(bad).tests_pass, 'contradicted');
+  const rewound = finalize([parseGemini(geminiSession(path.join(tmp, 'gem3'), 'g-0003-cccc', {
+    shellResult: 'Output: ok',
+    extra: [{ $set: { summary: 'x' } }, { id: 'm9', timestamp: '2026-11-28T10:01:30Z', type: 'user', content: 'undo this' }, { $rewindTo: 'm9' }],
+  }))]);
+  assert.equal(rewound.prompts, 1);
+});
+
+test('scan picks up Claude Code, Codex and Gemini sessions together', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-multi-'));
+  process.env.TRUELIFT_DATA = path.join(root, 'data');
+  const codexRoot = path.join(root, 'codex');
+  fs.cpSync(path.join(tmp, 'codex'), codexRoot, { recursive: true });
+  const geminiRoot = path.join(root, 'gemini');
+  geminiSession(path.join(geminiRoot, 'abc123'), 'g-0009-zzzz', { shellResult: 'Output: ok' });
+  fs.mkdirSync(path.join(root, 'claude'), { recursive: true });
+  const r = scanAll(path.join(root, 'claude'), { codexRoot, geminiRoot });
+  assert.equal(r.failed, 0);
+  const agents = loadSessions().map((s) => s.agent).sort();
+  assert.ok(agents.includes('codex') && agents.includes('gemini-cli'));
+  delete process.env.TRUELIFT_DATA;
+});

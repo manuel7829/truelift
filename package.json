@@ -1,0 +1,38 @@
+{
+  "name": "truelift",
+  "version": "0.2.0",
+  "description": "What did your coding agent actually do? Local report on backed vs. unbacked 'done' claims, skills and tokens.",
+  "type": "module",
+  "bin": {
+    "truelift": "bin/truelift.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "assets",
+    "hooks",
+    "skills",
+    ".claude-plugin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "coding-agent",
+    "skills",
+    "verification",
+    "local-first"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manuel7829/truelift.git"
+  },
+  "homepage": "https://truelift-site.vercel.app"
+}

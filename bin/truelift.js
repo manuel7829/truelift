@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+// TrueLift CLI: measures what your coding agent actually did, locally.
+import fs from 'node:fs';
+import path from 'node:path';
+import { scanAll, recordSession } from '../src/scan.js';
+import { loadSessions, loadPrices, dataDir, claudeProjectsDir } from '../src/store.js';
+import { aggregate, renderText, renderHtml } from '../src/report.js';
+
+const args = process.argv.slice(2);
+const cmd = args[0] || 'help';
+const opt = (name, def) => {
+  const i = args.indexOf(`--${name}`);
+  if (i === -1) return def;
+  const v = args[i + 1];
+  return v === undefined || v.startsWith('--') ? true : v;
+};
+
+function readStdin() {
+  try { return fs.readFileSync(0, 'utf8'); } catch { return ''; }
+}
+
+const scan = (root) => scanAll(root);
+
+function report() {
+  const days = Number(opt('days', 7)) || 7;
+  const r = aggregate(loadSessions(), { days, prices: loadPrices() });
+  if (opt('json', false)) { process.stdout.write(JSON.stringify(r, null, 2) + '\n'); return; }
+  const html = opt('html', false);
+  if (html) {
+    const out = html === true ? path.join(dataDir(), 'report.html') : String(html);
+    fs.writeFileSync(out, renderHtml(r));
+    console.log(`HTML report written to ${out}`);
+  }
+  console.log(renderText(r));
+}
+
+switch (cmd) {
+  case 'hook-stop': {
+    // Called by Claude Code's Stop hook. Must never block or print to the agent.
+    try {
+      const input = JSON.parse(readStdin() || '{}');
+      if (input && input.transcript_path && fs.statSync(input.transcript_path, { throwIfNoEntry: false })?.isFile()) recordSession(input.transcript_path);
+    } catch { /* never break the user's session */ }
+    process.exit(0);
+  }
+  case 'scan': {
+    const root = opt('root', claudeProjectsDir());
+    const r = scan(root === true ? claudeProjectsDir() : root);
+    console.log(`Scanned ${r.files} transcript files in ${root === true ? claudeProjectsDir() : root}: ${r.ok} sessions recorded, ${r.failed} files unreadable. ${r.total} sessions stored in ${dataDir()}.`);
+    break;
+  }
+  case 'report':
+    if (opt('scan', false)) scan(claudeProjectsDir());
+    report();
+    break;
+  case 'privacy': {
+    const all = loadSessions();
+    console.log('TrueLift stores only counts and categories, in ' + dataDir());
+    console.log('No code, prompts, file names or paths. Projects are stored as a salted 12-character hash.');
+    console.log('Nothing is sent anywhere in this version.\n');
+    if (all.length) console.log('One stored record, exactly as saved:\n' + JSON.stringify(all.at(-1), null, 2));
+    break;
+  }
+  default:
+    console.log(`truelift: what did your coding agent actually do?
+
+  truelift scan                 read existing sessions: Claude Code, Codex CLI, Gemini CLI
+  truelift report [--days 7]    weekly report in the terminal
+       --html [file]            also write a self-contained HTML report
+       --json                   raw numbers
+       --scan                   scan before reporting
+  truelift privacy              show exactly what is stored
+  truelift hook-stop            used by the Claude Code Stop hook
+
+Data: ${dataDir()} (override with TRUELIFT_DATA). Optional prices.json there:
+  {"opus": {"input": 15, "output": 75, "cacheRead": 1.5, "cacheWrite": 18.75}}  (USD per million tokens, your own numbers)`);
+}

@@ -1,0 +1,14 @@
+{
+  "name": "truelift",
+  "owner": {
+    "name": "TrueLift"
+  },
+  "plugins": [
+    {
+      "name": "truelift",
+      "source": "./",
+      "description": "Local report: backed vs. unbacked 'done' claims, skill usage, tokens per session."
+    }
+  ],
+  "description": "TrueLift: local reports on what your coding agent actually did."
+}

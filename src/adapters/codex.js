@@ -1,0 +1,111 @@
+// OpenAI Codex CLI rollout files: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl
+// Format checked against openai/codex source (Nov 2026): {"timestamp","type","payload"} per line.
+import fs from 'node:fs';
+import { hash } from '../parse.js';
+import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, commandKinds, commandResult, finish } from './common.js';
+
+const SHELL_TOOLS = new Set(['exec_command', 'shell', 'shell_command', 'local_shell', 'container.exec']);
+// Codex injects context as user messages; these are not prompts typed by the user.
+const INJECTED = /^\s*<(environment_context|user_instructions|permissions instructions|turn_aborted|subagent_notification)/;
+
+function commandString(args) {
+  if (!args || typeof args !== 'object') return '';
+  const c = args.cmd ?? args.command;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) {
+    // e.g. ["bash","-lc","npm test"]
+    const i = c.findIndex((x) => x === '-lc' || x === '-c');
+    return i >= 0 && c[i + 1] ? String(c[i + 1]) : c.join(' ');
+  }
+  return '';
+}
+
+function exitCodeOf(output) {
+  if (typeof output !== 'string') output = output == null ? '' : JSON.stringify(output);
+  let m = output.match(/Process exited with code (-?\d+)/) || output.match(/Exit code: (-?\d+)/);
+  if (m) return { code: Number(m[1]), text: output };
+  // Older format: output was a JSON string {"output": "...", "metadata": {"exit_code": N}}
+  try {
+    const j = JSON.parse(output);
+    if (j && j.metadata && typeof j.metadata.exit_code === 'number') return { code: j.metadata.exit_code, text: String(j.output ?? '') };
+  } catch { /* not JSON */ }
+  return { code: null, text: output };
+}
+
+function patchFiles(input) {
+  const files = [];
+  for (const m of String(input || '').matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)) files.push(m[1].trim());
+  return files;
+}
+
+const textOf = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('\n') : typeof content === 'string' ? content : '');
+
+export function parseCodex(file, { salt = '' } = {}) {
+  const r = newRaw('codex');
+  const pending = new Map();
+  let model = 'unknown';
+  let lastTotal = null;
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    let e;
+    try { e = JSON.parse(line); } catch { r.parseErrors++; continue; }
+    if (!e || typeof e !== 'object') { r.parseErrors++; continue; }
+    r.lines++;
+    const ts = typeof e.timestamp === 'string' ? e.timestamp : null;
+    touchTime(r, ts);
+    const p = e.payload && typeof e.payload === 'object' ? e.payload : {};
+    if (e.type === 'session_meta') {
+      r.sessionId ||= String(p.id || p.session_id || '');
+      if (p.cwd && !r.project) r.project = hash(p.cwd, salt);
+      if (p.parent_thread_id) { r.parentId = String(p.parent_thread_id); r.sidechainOnly = true; }
+    } else if (e.type === 'turn_context') {
+      if (typeof p.model === 'string') model = p.model;
+      if (p.cwd && !r.project) r.project = hash(p.cwd, salt);
+    } else if (e.type === 'event_msg' && p.type === 'token_count' && p.info && p.info.total_token_usage) {
+      lastTotal = { usage: p.info.total_token_usage, model };
+    } else if (e.type === 'response_item') {
+      if (p.type === 'message') {
+        const text = textOf(p.content);
+        if (p.role === 'user') { if (text.trim() && !INJECTED.test(text)) userPrompt(r); }
+        else if (p.role === 'assistant') assistantText(r, text, model, ts);
+      } else if (p.type === 'function_call' || p.type === 'local_shell_call') {
+        r.toolCalls++;
+        const name = String(p.name || (p.type === 'local_shell_call' ? 'local_shell' : ''));
+        let args = p.arguments ?? p.action;
+        if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+        if (name.includes('__') && !SHELL_TOOLS.has(name)) r.mcpServers.add(name.split('__')[0] || 'unknown');
+        if (SHELL_TOOLS.has(name)) {
+          const cmd = commandString(args);
+          if (/\bapply_patch\b/.test(cmd)) editEvent(r, patchFiles(cmd), ts);
+          const kinds = commandKinds(cmd);
+          if (kinds.length) pending.set(p.call_id || p.id, kinds);
+        }
+      } else if (p.type === 'function_call_output') {
+        const kinds = pending.get(p.call_id);
+        if (!kinds) continue;
+        pending.delete(p.call_id);
+        const { code, text } = exitCodeOf(p.output);
+        commandResult(r, kinds, { exitCode: code, output: text, ts });
+      } else if (p.type === 'custom_tool_call') {
+        r.toolCalls++;
+        if (p.name === 'apply_patch') editEvent(r, patchFiles(p.input), ts);
+      }
+    }
+  }
+  if (lastTotal) {
+    // total_token_usage is cumulative for the session; input_tokens includes cached input.
+    const u = lastTotal.usage;
+    const cached = u.cached_input_tokens || 0;
+    addUsage(r, lastTotal.model, {
+      input: Math.max(0, (u.input_tokens || 0) - cached), output: u.output_tokens || 0,
+      cacheRead: cached, cacheWrite: u.cache_write_input_tokens || 0,
+    });
+  }
+  if (!r.sessionId) {
+    const m = file.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+    r.sessionId = m ? m[1] : null;
+  }
+  if (r.sessionId) r.sessionId = 'codex:' + r.sessionId;
+  if (r.parentId) r.parentId = 'codex:' + r.parentId;
+  return finish(r);
+}
