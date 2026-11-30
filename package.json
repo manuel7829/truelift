@@ -1,6 +1,6 @@
 {
   "name": "truelift",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "What did your coding agent actually do? Local report on backed vs. unbacked 'done' claims, skills and tokens.",
   "type": "module",
   "bin": {
