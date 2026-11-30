@@ -12,7 +12,9 @@ const BUILD_CMD = /^(npm run build|pnpm (run )?build|yarn (run )?build|bun run b
 const COMMIT_CMD = /^git( -[cC] \S+)* commit\b/;
 const PUSH_CMD = /^git( -[cC] \S+)* push\b/;
 // Static checks (type check, lint, compile) count like a build: a real check of the code.
-const CHECK_CMD = /^((python3?|py) -m (py_compile|compileall|mypy|pyright|ruff check|flake8|pylint)|mypy|pyright|ruff check|flake8|npx (eslint|tsc)|eslint|node --check|cargo (check|clippy)|go vet|deno check)\b/;
+const CHECK_CMD = /^((python3?|py) -m (mypy|pyright|ruff( check)?|flake8|pylint)|mypy|pyright|ruff( check)?|flake8|npx (eslint|tsc)|eslint|cargo (check|clippy)|go vet|deno check)\b/;
+// Syntax-only checks: shown in diagnostics, but they do not back a "done" (code that parses can still be broken).
+const SYNTAX_CMD = /^((python3?|py) -m (py_compile|compileall)|node --check|php -l)\b/;
 // Test output that means failure even when the exit code says otherwise.
 export const FAIL_OUT = /\b[1-9]\d* (tests? )?(failed|failing|failures?|errors?)\b|^FAIL\b|\bTests? failed\b|\bFAILED\b/m;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -64,6 +66,11 @@ export function unwrapShell(cmd) {
   return s;
 }
 
+// Structure only: first words of a command; paths, file names and option values are masked.
+export function maskHead(seg) {
+  return seg.split(/\s+/).slice(0, 3).map((w) => (/[\\/:]/.test(w) || /\.\w{1,5}$/.test(w) ? '*' + ((w.match(/\.\w{1,5}$/) || [''])[0]) : w.includes('=') ? w.split('=')[0] + '=*' : /^["']/.test(w) ? '"*"' : w)).join(' ').slice(0, 40);
+}
+
 // Splits a shell command into segments and classifies them.
 // masked = the test's exit code is hidden by a following pipe or `||`.
 export function classifyCommand(cmd) {
@@ -75,9 +82,10 @@ export function classifyCommand(cmd) {
     let kind = null;
     if (TEST_CMD.test(seg)) kind = 'test';
     else if (BUILD_CMD.test(seg) || CHECK_CMD.test(seg)) kind = 'build';
+    else if (SYNTAX_CMD.test(seg)) kind = 'syntax';
     else if (COMMIT_CMD.test(seg)) kind = 'commit';
     else if (PUSH_CMD.test(seg)) kind = 'push';
-    if (kind) out.push({ kind, masked: next === '|' || next === '||', head: seg.split(/\s+/).slice(0, 3).join(' ').slice(0, 40) });
+    if (kind) out.push({ kind, masked: next === '|' || next === '||', head: maskHead(seg) });
   }
   return out;
 }

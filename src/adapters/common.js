@@ -53,6 +53,9 @@ export const commandKinds = (cmd) => classifyCommand(cmd);
 // exitCode: number, or null when the output doesn't say (still running, truncated).
 export function commandResult(r, kinds, { exitCode, output, failed, ts, seq }) {
   const err = failed === true || (typeof exitCode === 'number' && exitCode !== 0);
+  r.matched ||= {};
+  for (const k of kinds) { const key = `${k.kind}:${k.head || '?'}`; r.matched[key] = (r.matched[key] || 0) + 1; }
+  kinds = kinds.filter((k) => k.kind !== 'syntax');
   if (err) r.toolErrors++;
   kinds.forEach((k, i) => {
     let ok = !err;

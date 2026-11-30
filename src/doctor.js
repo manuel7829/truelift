@@ -71,7 +71,7 @@ export function doctor() {
         const key = `${model} [${(r.format && r.format.path) || name.split(' ')[0].toLowerCase()}]`;
         const m = (byModel[key] ||= { matched: {}, heads: {}, files: 0, prompts: 0, toolCalls: 0, edits: 0, tests: 0, builds: 0, commits: 0, claims: 0, verdicts: {} });
         for (const [h, n] of Object.entries((r.format && r.format.heads) || {})) m.heads[h] = (m.heads[h] || 0) + n;
-        for (const [h, n] of Object.entries((r.format && r.format.matched) || {})) m.matched[h] = (m.matched[h] || 0) + n;
+        for (const [h, n] of Object.entries(r.matched || {})) m.matched[h] = (m.matched[h] || 0) + n;
         m.files++; m.prompts += r.prompts; m.toolCalls += r.toolCalls;
         for (const ev of r.events) { if (ev.t === 'edit') m.edits++; else if (ev.t === 'test') m.tests++; else if (ev.t === 'build') m.builds++; else if (ev.t === 'commit' || ev.t === 'push') m.commits++; }
         if (r.format && r.format.path === 'custom-exec' && name.startsWith('Codex')) {

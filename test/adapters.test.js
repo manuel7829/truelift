@@ -243,3 +243,22 @@ test('codex items: a JS script logged as the command is read for its inner shell
   ]))]);
   assert.equal(s.testRuns, 1);
 });
+
+test('diagnostics never show paths or values; syntax-only checks do not back a done', async () => {
+  const { maskHead, classifyCommand } = await import('../src/parse.js');
+  const { commandHeads } = await import('../src/adapters/codex.js');
+  const all = [maskHead('git -c safe.directory=D:/FlowHomes/devel commit'), maskHead('npx eslint src/pages/Platform.jsx'), maskHead('node --test tests/secret-client.test.mjs'),
+    ...commandHeads('print(df.shape); python C:\\x\\bot.py; git -c safe.directory=D:/a/b commit')].join(' ');
+  assert.doesNotMatch(all, /FlowHomes|Platform|secret|df\.shape|bot|D:/);
+  assert.deepEqual(classifyCommand('python -m py_compile a.py').map((k) => k.kind), ['syntax']);
+  let i = 0;
+  const f = jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '29', 'rollout-2026-11-29T13-00-00-eeeeeeee-0000-0000-0000-000000000001.jsonl'), [
+    cx('session_meta', { id: 'syn', cwd: '/p' }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] }, i++),
+    cx('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input: '*** Update File: a.py' }, i++),
+    cx('response_item', { type: 'function_call', name: 'exec_command', arguments: JSON.stringify({ cmd: 'python -m py_compile a.py' }), call_id: 'c1' }, i++),
+    cx('response_item', { type: 'function_call_output', call_id: 'c1', output: 'Process exited with code 0' }, i++),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }] }, i++),
+  ]);
+  assert.equal(verdicts(finalize([parseCodex(f)])).done, 'unbacked');
+});

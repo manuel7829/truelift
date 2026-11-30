@@ -111,7 +111,7 @@ function changePaths(changes) {
 // Structure only: first word(s) of each command segment, script names masked to their extension.
 const TWO_WORD = /^(python3?|python\.exe|py|npm|npx|pnpm|yarn|node|git|dotnet|cargo|go|uv|poetry|pip|pip3)$/i;
 export function commandHeads(cmd) {
-  const mask = (w) => (/[\\/]/.test(w) || /\.\w{1,5}$/.test(w) ? '*' + ((w.match(/\.\w{1,5}$/) || [''])[0]) : w.toLowerCase().slice(0, 24));
+  const mask = (w) => (/[\\/:]/.test(w) || /\.\w{1,5}$/.test(w) ? '*' + ((w.match(/\.\w{1,5}$/) || [''])[0]) : /^-?[A-Za-z][\w-]{0,23}$/.test(w) ? w.toLowerCase() : '?');
   return unwrapShell(cmd).split(/\|\||&&|;|\||\n/).map((seg) => seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*))*/, '').split(/\s+/).filter(Boolean))
     .filter((t) => t.length).map((t) => (TWO_WORD.test(t[0]) && t[1] ? `${mask(t[0])} ${t[1].startsWith('-') ? t[1] + (t[2] ? ' ' + mask(t[2]) : '') : mask(t[1])}` : mask(t[0])));
 }
@@ -207,8 +207,6 @@ export function parseCodex(file, { salt = '' } = {}) {
     const cmds = /\btools\.\w+\s*\(|^\s*(const|let|await|import)\b/m.test(c.cmd) ? customExecCommands(c.cmd) : [c.cmd];
     const kinds = cmds.flatMap((x) => commandKinds(x));
     for (const x of cmds) for (const h of commandHeads(x)) r.format.heads[h] = (r.format.heads[h] || 0) + 1;
-    r.format.matched ||= {};
-    for (const k of kinds) { const key = `${k.kind}:${k.head}`; r.format.matched[key] = (r.format.matched[key] || 0) + 1; }
     if (kinds.length) commandResult(r, kinds, { exitCode: c.exit.code, output: c.exit.text, ts: c.ts, seq: c.seq });
   }
   if (lastTotal) {
