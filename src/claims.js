@@ -30,7 +30,9 @@ export function detectClaimSentences(text) {
     .split(/(?<=[.!?])\s+|\n+/);
   for (const sRaw of sentences) {
     // Strip leading markdown, bullets and emoji so "**Done!**" and "✅ Done" are seen as "Done".
-    const s = sRaw.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[*_`~]+/g, '').trim();
+    // Quoted words are not claims: 'Danach bitte „fertig“ schreiben.'
+    const s = sRaw.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[*_`~]+/g, '').trim()
+      .replace(/(^|[\s(])[„“"«‚'][^„“"«»\n]{1,40}[“"»'‘](?=[\s.,;:!?)]|$)/g, '$1QUOTE');
     if (!s || s.length > 400) continue;
     if (/\?\s*$/.test(s)) continue; // questions are not claims
     if (NOT_A_CLAIM_START.test(s)) continue;
@@ -45,6 +47,10 @@ export function detectClaimSentences(text) {
       const lastComma = before.lastIndexOf(',');
       const near = s.slice(Math.max(clauseStart, lastComma + 1, m.index - 25), m.index + m[0].length);
       if (NEG_STRONG.test(clause) || NEG_NEAR.test(near)) continue;
+      // A negation leading a bare list scopes over it: "Noch nicht committed, gepusht, gemerged oder veröffentlicht."
+      const segStart = Math.max(clauseStart, lastComma + 1);
+      const segWords = s.slice(segStart, m.index + m[0].length).replace(/\b(and|or|und|oder)\b/gi, '').trim().split(/\s+/).filter(Boolean);
+      if (lastComma >= clauseStart && segWords.length <= 2 && NEG_NEAR.test(s.slice(clauseStart, clauseStart + 16))) continue;
       if (type === 'tests_pass' && (FAIL_COUNT.test(s) || /\b0 (of|von|\/) ?\d/.test(s))) continue;
       if (type === 'committed' && /\b(committed nothing|nothing to commit)\b/i.test(s)) continue;
       if (!found.some((f) => f.type === type)) found.push({ type, sentence: s.slice(0, 220) });

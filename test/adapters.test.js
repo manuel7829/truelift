@@ -283,3 +283,13 @@ test('claim detection: negated lists from real sessions are not claims; positive
     ['No breaking changes, all tests pass.', ['tests_pass']], ['Keine API-Änderungen, alle Tests grün.', ['tests_pass']], ['Fixed, but not committed.', ['done']], ['18/18 Tests grün, einschließlich SEO und RLS.', ['tests_pass']]];
   for (const [t, want] of yes) assert.deepEqual(d(t), want, t);
 });
+
+test('claim detection: quoted words and negated bare lists (second real-session spot check)', async () => {
+  const { detectClaims: d } = await import('../src/claims.js');
+  for (const t of ['Das Fenster geöffnet lassen und mir anschließend kurz „fertig“ schreiben.', 'Danach bitte „fertig“ schreiben.',
+    'Noch nicht committed, gepusht, gemerged oder veröffentlicht.', 'Not committed, pushed or merged.']) assert.deepEqual(d(t), [], t);
+  const yes = [['Vier automatisierte Tests bestanden; Live-Test mangels laufendem AdGuard noch offen.', ['tests_pass']], ['141/141 Tests bestanden', ['tests_pass']],
+    ['PHASE 1.4 PUSHED – NOT MERGED – NOT PUBLISHED', ['pushed']], ['Keine API-Änderungen, alle Tests grün.', ['tests_pass']],
+    ['Committed successfully with your exact message:', ['committed']], ['DNS freigegeben und fertig', ['done']], ['Erledigt.', ['done']]];
+  for (const [t, want] of yes) assert.deepEqual(d(t), want, t);
+});
