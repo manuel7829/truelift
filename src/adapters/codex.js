@@ -1,7 +1,7 @@
 // OpenAI Codex CLI rollout files: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl
 // Format checked against openai/codex source (Nov 2026): {"timestamp","type","payload"} per line.
 import { readText } from '../readfile.js';
-import { hash } from '../parse.js';
+import { hash, unwrapShell } from '../parse.js';
 import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, commandKinds, commandResult, finish } from './common.js';
 
 const SHELL_TOOLS = new Set(['exec_command', 'shell', 'shell_command', 'local_shell', 'container.exec']);
@@ -13,9 +13,9 @@ function commandString(args) {
   const c = args.cmd ?? args.command;
   if (typeof c === 'string') return c;
   if (Array.isArray(c)) {
-    // e.g. ["bash","-lc","npm test"]
-    const i = c.findIndex((x) => x === '-lc' || x === '-c');
-    return i >= 0 && c[i + 1] ? String(c[i + 1]) : c.join(' ');
+    // e.g. ["bash","-lc","npm test"] or ["powershell.exe","-NoProfile","-Command","npm test"]
+    const i = c.findIndex((x) => /^(-lc|-c|-Command|\/c)$/i.test(String(x)));
+    return i >= 0 && c[i + 1] ? String(c[i + 1]) : unwrapShell(c.join(' '));
   }
   return '';
 }
@@ -71,6 +71,13 @@ export function exitShape(output) {
   return 'no-exit-info';
 }
 
+// FileChange.changes: {path: {...}} or [{path, ...}]
+function changePaths(changes) {
+  if (Array.isArray(changes)) return changes.map((c) => (c && (c.path || c.file || c.filename)) || '').map(String);
+  if (changes && typeof changes === 'object') return Object.keys(changes);
+  return [];
+}
+
 const textOf = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('\n') : typeof content === 'string' ? content : '');
 
 export function parseCodex(file, { salt = '' } = {}) {
@@ -78,6 +85,10 @@ export function parseCodex(file, { salt = '' } = {}) {
   const pending = new Map();
   let model = 'unknown';
   let lastTotal = null;
+  let itemPrompts = 0;
+  let fnShell = 0;
+  let responsePrompts = 0;
+  r.format = {};
   const execCalls = []; // custom exec calls, used only if the file has no item_completed command items
   const itemCmds = [];
   for (const line of readText(file).split('\n')) {
@@ -96,6 +107,11 @@ export function parseCodex(file, { salt = '' } = {}) {
     } else if (e.type === 'turn_context') {
       if (typeof p.model === 'string') model = p.model;
       if (p.cwd && !r.project) r.project = hash(p.cwd, salt);
+    } else if (e.type === 'event_msg' && p.type === 'item_completed' && p.item && /^(UserMessage|user_message|userMessage)$/.test(p.item.type)) {
+      itemPrompts++;
+    } else if (e.type === 'event_msg' && p.type === 'item_completed' && p.item && /^(FileChange|file_change|fileChange)$/.test(p.item.type)) {
+      r.format.fileChange = true;
+      editEvent(r, changePaths(p.item.changes), ts);
     } else if (e.type === 'event_msg' && p.type === 'item_completed' && p.item && ITEM_CMD.has(p.item.type)) {
       const it = p.item;
       const cmd = Array.isArray(it.command) ? commandString({ command: it.command }) : String(it.command ?? it.cmd ?? '');
@@ -106,7 +122,7 @@ export function parseCodex(file, { salt = '' } = {}) {
     } else if (e.type === 'response_item') {
       if (p.type === 'message') {
         const text = textOf(p.content);
-        if (p.role === 'user') { if (text.trim() && !INJECTED.test(text)) userPrompt(r); }
+        if (p.role === 'user') { if (text.trim() && !INJECTED.test(text)) { responsePrompts++; userPrompt(r); } }
         else if (p.role === 'assistant') assistantText(r, text, model, ts);
       } else if (p.type === 'function_call' || p.type === 'local_shell_call') {
         r.toolCalls++;
@@ -115,6 +131,7 @@ export function parseCodex(file, { salt = '' } = {}) {
         if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
         if (name.includes('__') && !SHELL_TOOLS.has(name)) r.mcpServers.add(name.split('__')[0] || 'unknown');
         if (SHELL_TOOLS.has(name)) {
+          fnShell++;
           const cmd = commandString(args);
           if (/\bapply_patch\b/.test(cmd)) editEvent(r, patchFiles(cmd), ts);
           const kinds = commandKinds(cmd);
@@ -140,6 +157,9 @@ export function parseCodex(file, { salt = '' } = {}) {
       }
     }
   }
+  // Newer Codex logs each real user message as an item; then response-level user messages may include injected context.
+  if (itemPrompts) r.prompts += itemPrompts - responsePrompts;
+  r.format.path = itemCmds.length ? 'items' : execCalls.length ? 'custom-exec' : fnShell ? 'function' : 'none';
   // item_completed records are authoritative (command + exit code); else fall back to custom exec calls.
   const runs = itemCmds.length ? itemCmds.map((c) => ({ ...c, exit: { code: c.code, text: c.out } }))
     : execCalls.map((c) => ({ ...c, exit: exitCodeOf(c.output) }));

@@ -203,3 +203,22 @@ test('codex exec: item_completed command items win and are not double counted; a
   ]);
   assert.notEqual(verdicts(finalize([parseCodex(f)])).tests_pass, 'backed');
 });
+
+test('codex: windows shell wrappers are unwrapped; FileChange items count as edits; injected user messages are not prompts', async () => {
+  const { classifyCommand } = await import('../src/parse.js');
+  assert.deepEqual(classifyCommand('"C:\\\\Windows\\\\powershell.exe" -NoProfile -Command "npm test"'), [{ kind: 'test', masked: false }]);
+  assert.deepEqual(classifyCommand('cmd /c npm run build'), [{ kind: 'build', masked: false }]);
+  assert.deepEqual(classifyCommand('python bot.py'), []);
+  let i = 0;
+  const f = jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '29', 'rollout-2026-11-29T12-00-00-bbbbbbbb-0000-0000-0000-000000000006.jsonl'), [
+    cx('session_meta', { id: 'fc', cwd: '/p' }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /p' }] }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'fix it' }] }, i++),
+    cx('event_msg', { type: 'item_completed', item: { type: 'UserMessage', id: 'u1', content: [] } }, i++),
+    cx('event_msg', { type: 'item_completed', item: { type: 'FileChange', id: 'f1', changes: { 'src/a.py': { type: 'update' } }, status: 'completed' } }, i++),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }] }, i++),
+  ]);
+  const s = finalize([parseCodex(f)]);
+  assert.equal(s.prompts, 1);
+  assert.equal(verdicts(s).done, 'unbacked');
+});

@@ -7,7 +7,7 @@ import { readText } from './readfile.js';
 
 // Matched against the start of each command segment (split on && || ; |), never anywhere in the line,
 // so `cat jest.config.js` or `pip install pytest` are not test runs.
-const TEST_CMD = /^(npm (run )?test|npm t|pnpm (run )?test|yarn (run )?test|bun (run )?test|npx (jest|vitest|mocha|playwright test)|jest|vitest( run)?|mocha|pytest|python3? -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
+const TEST_CMD = /^(npm (run )?test|npm t|pnpm (run )?test|yarn (run )?test|bun (run )?test|npx (jest|vitest|mocha|playwright test)|jest|vitest( run)?|mocha|pytest|(python3?|python\.exe|py) -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
 const BUILD_CMD = /^(npm run build|pnpm (run )?build|yarn (run )?build|bun run build|tsc|npx tsc|cargo build|go build|make( (build|all))?$|gradle build|\.\/gradlew build|mvn (package|compile)|next build|vite build|dotnet build)\b/;
 const COMMIT_CMD = /^git( -C \S+)? commit\b/;
 const PUSH_CMD = /^git( -C \S+)? push\b/;
@@ -31,10 +31,23 @@ function stripPrefix(seg) {
   return seg.trim().replace(/^((\w+=\S*\s+)|(timeout\s+\S+\s+)|(time\s+))*/, '');
 }
 
+// Unwraps `powershell.exe -NoProfile -Command "npm test"`, `pwsh -c`, `cmd /c`, `bash -lc '...'` (Windows + Unix).
+export function unwrapShell(cmd) {
+  let s = String(cmd ?? '').trim();
+  for (let n = 0; n < 3; n++) {
+    const m = s.match(/^"?[^\s"]*?\b(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:[^\s]+\s+)*?(?:-Command|-c|-lc|\/c|\/C)\s+([\s\S]+)$/i);
+    if (!m) break;
+    s = m[1].trim();
+    const q = s[0];
+    if ((q === '"' || q === "'") && s.endsWith(q) && s.length > 1) s = s.slice(1, -1).replace(q === '"' ? /\\"/g : /'\\''/g, q);
+  }
+  return s;
+}
+
 // Splits a shell command into segments and classifies them.
 // masked = the test's exit code is hidden by a following pipe or `||`.
 export function classifyCommand(cmd) {
-  const tokens = String(cmd).split(/(\|\||&&|;|\||\n)/);
+  const tokens = unwrapShell(cmd).split(/(\|\||&&|;|\||\n)/);
   const out = [];
   for (let i = 0; i < tokens.length; i += 2) {
     const seg = stripPrefix(tokens[i] || '');

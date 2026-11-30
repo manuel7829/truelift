@@ -5,7 +5,7 @@ import { readText } from './readfile.js';
 import path from 'node:path';
 import { claudeProjectsDir, findTranscripts } from './store.js';
 import { codexDir, geminiDir, sources } from './scan.js';
-import { parseRaw } from './parse.js';
+import { parseRaw, finalize } from './parse.js';
 import { parseCodex } from './adapters/codex.js';
 import { parseGemini } from './adapters/gemini.js';
 
@@ -55,16 +55,32 @@ export function doctor() {
     log(`  transcript files found: ${all.length}`);
     let ok = 0, noId = 0, noTime = 0;
     const errors = [];
+    const groups = new Set();
+    let subFiles = 0;
+    const byModel = {}; // per main model + read path: what was detected (counts only)
     for (const f of all) {
       try {
         const r = parse(f);
         if (!r.sessionId) noId++;
         else if (!r.endedAt) noTime++;
         else ok++;
+        groups.add(r.parentId || r.sessionId);
+        if (r.parentId || r.sidechainOnly) subFiles++;
+        const model = Object.entries(r.models).sort((a, b) => (b[1].input + b[1].output + b[1].cacheRead) - (a[1].input + a[1].output + a[1].cacheRead))[0]?.[0] || 'none';
+        const key = `${model} [${(r.format && r.format.path) || name.split(' ')[0].toLowerCase()}]`;
+        const m = (byModel[key] ||= { files: 0, prompts: 0, toolCalls: 0, edits: 0, tests: 0, builds: 0, commits: 0, claims: 0, verdicts: {} });
+        m.files++; m.prompts += r.prompts; m.toolCalls += r.toolCalls;
+        for (const ev of r.events) { if (ev.t === 'edit') m.edits++; else if (ev.t === 'test') m.tests++; else if (ev.t === 'build') m.builds++; else if (ev.t === 'commit' || ev.t === 'push') m.commits++; }
+        const s = finalize([r]);
+        for (const c of s.claims) { m.claims++; m.verdicts[c.verdict] = (m.verdicts[c.verdict] || 0) + 1; }
       } catch (e) { if (errors.length < 3) errors.push(`${path.basename(f)}: ${e.message}`); }
     }
     log(`  parsed with session id + time: ${ok}, without session id: ${noId}, without time: ${noTime}, errors: ${all.length - ok - noId - noTime}`);
     for (const e of errors) log(`  error: ${e}`);
+    log(`  sessions after joining subagent files: ${groups.size} (subagent files: ${subFiles})`);
+    const rows = Object.entries(byModel).sort((a, b) => b[1].files - a[1].files);
+    if (rows.length) log('  per model [how commands were read]: files | prompts | tool calls | edits | tests | builds | commits | claims -> verdicts');
+    for (const [k, m] of rows) log(`    ${k.padEnd(34)} ${m.files} | ${m.prompts} | ${m.toolCalls} | ${m.edits} | ${m.tests} | ${m.builds} | ${m.commits} | ${m.claims} -> ${JSON.stringify(m.verdicts)}`);
     if (all.length) {
       // Newest file by name (Codex names contain the date); fall back to last listed.
       const f = [...all].sort().at(-1);
