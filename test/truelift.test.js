@@ -369,3 +369,13 @@ test('built-in commands and their output are not counted as prompts', () => {
   ]));
   assert.equal(s.prompts, 2); // "fix the bug" and the user skill /deploy-check
 });
+
+test('tool output and counters are not claims (spot check 2026-11-30)', () => {
+  assert.deepEqual(detectClaims('Finished TypeScript in 2.1s ...'), []);
+  assert.deepEqual(detectClaims('- insgesamt 108 completed'), []);
+  assert.deepEqual(detectClaims('Build done in 340ms'), []);
+  // real claims still count
+  assert.ok(detectClaims('Erledigt.').length > 0);
+  assert.ok(detectClaims('Phase 1P ist umgesetzt, gebaut, committed und gepusht.').length > 0);
+  assert.ok(detectClaims('- `pytest`: `17 passed`').length > 0);
+});

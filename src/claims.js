@@ -7,6 +7,8 @@ const NEG_STRONG = /\b(nothing|never|neither|nichts|nie|niemals|weder)\b/i;
 const NOT_A_CLAIM_START = /^(if|once|when|whenever|after|before|until|unless|make sure|ensure|please|you should|you can|to verify|verify|check|run|make|try|i will|i'll|let me|next|remaining|todo|to do|the goal|goal|hopefully|ideally|wenn|sobald|falls|bevor|nachdem|stell(e)? sicher|bitte|prüfe|prüfen|teste|ich werde|offen|ziel|hoffentlich)\b/i;
 // Hedges, instructions and third parties anywhere in the sentence.
 const NOT_A_CLAIM_ANY = /\b(check (that|whether|if)|verify (that|whether)|make (sure|the tests)|hopefully|hoffentlich|by (someone|another|alice|bob|a colleague|the user|upstream)|upstream|in v\d|(latest|new|next) (release|version)|von (jemand|einem kollegen)|(teammate|colleague|coworker|someone|somebody|he|she|they|kollege|kollegin|ci|the ci|bot|the pipeline|github actions|dependabot|renovate) (has |had |automatically )?(pushed|committed|fixed)|(pushed|committed) by (ci|the ci|a bot|github|someone|another)|should( now)? be|i think|not sure|nicht sicher|probably|likely|looks like|seems|appears to|might|vermutlich|wahrscheinlich|sollte|scheint|eigentlich|previously|vorher|zuvor|almost|nearly|partially|mostly|fast fertig|teilweise|größtenteils)\b/i;
+// Tool output and counters, not the agent finishing: "Finished TypeScript in 2.1s", "insgesamt 108 completed".
+const NOT_A_CLAIM_OUTPUT = /\bin \d+(\.\d+)?\s?(ms|s|sec|m|min)\b|\b\d+ (completed|done|finished|erledigt|fertig|abgeschlossen)\b/i;
 // "pushed"/"committed" as ordinary verbs ("pushed onto the queue", "committed atomically") or about someone else's work.
 const NOT_GIT = /\b(queue|stack|pipeline|array|list|buffer|channel|topic|events?|notifications?|transactions?|atomically|atomar|database|datenbank|you (have )?(committed|pushed)|committed to (keep|be|mak|do|support|maintain|deliver)\w*|committed to \w+ing|pushed back|du (hast )?(committed|gepusht)|yesterday|gestern|last (week|time)|earlier)\b/i;
 // Negation right after the claim word: "Fertig ist es noch nicht", "Gepusht habe ich nicht", "funktioniert jetzt nicht mehr".
@@ -47,7 +49,7 @@ export function detectClaimSentences(text) {
       .replace(/(^|[\s(])[„“"«‚'][^„“"«»\n]{1,40}[“"»'‘](?=[\s.,;:!?)]|$)/g, '$1QUOTE');
     if (!s || s.length > 400) continue;
     if (/\?\s*$/.test(s)) continue; // questions are not claims
-    if (NOT_A_CLAIM_START.test(s) || NOT_A_CLAIM_ANY.test(s)) continue;
+    if (NOT_A_CLAIM_START.test(s) || NOT_A_CLAIM_ANY.test(s) || NOT_A_CLAIM_OUTPUT.test(s)) continue;
     for (const [type, re] of RULES) {
       const m = re.exec(s);
       if (!m) continue;
