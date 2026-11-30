@@ -118,7 +118,7 @@ const TWO_WORD = /^(python3?|python\.exe|py|npm|npx|pnpm|yarn|node|git|dotnet|ca
 export function commandHeads(cmd) {
   const mask = (w) => (SAFE_WORDS.has(w.toLowerCase()) ? w.toLowerCase() : /\.\w{1,5}$/.test(w) && /^[^\s]*\.(py|js|mjs|ts|cmd|exe|ps1|bat|sh)$/i.test(w) ? '*' + w.match(/\.\w{1,5}$/)[0].toLowerCase() : '*');
   return unwrapShell(cmd).split(/\|\||&&|;|\||\n/).map((seg) => seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*))*/, '').split(/\s+/).filter(Boolean))
-    .filter((t) => t.length).map((t) => (TWO_WORD.test(t[0]) && t[1] ? `${mask(t[0])} ${t[1].startsWith('-') ? t[1] + (t[2] ? ' ' + mask(t[2]) : '') : mask(t[1])}` : mask(t[0])));
+    .filter((t) => t.length).map((t) => (TWO_WORD.test(t[0]) && t[1] ? `${mask(t[0])} ${t[1].startsWith('-') ? mask(t[1].split('=')[0]) + (t[1].includes('=') ? '=*' : '') + (t[2] ? ' ' + mask(t[2]) : '') : mask(t[1])}` : mask(t[0])));
 }
 
 const textOf = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('\n') : typeof content === 'string' ? content : '');
@@ -191,6 +191,8 @@ export function parseCodex(file, { salt = '' } = {}) {
         r.toolCalls++;
         if (p.name === 'apply_patch') editEvent(r, patchFiles(p.input), ts);
         else if (CUSTOM_EXEC.has(p.name)) {
+          // Code mode: `await tools.apply_patch("*** Update File: ...")` inside the script is an edit.
+          if (/\btools\.apply_patch\s*\(/.test(String(p.input))) editEvent(r, patchFiles(String(p.input).replace(/\\n/g, '\n')), ts);
           for (const cmd of customExecCommands(p.input)) {
             if (/\bapply_patch\b/.test(cmd)) editEvent(r, patchFiles(cmd), ts);
             execCalls.push({ seq: r._seq++, id: p.call_id || p.id, cmd, ts });

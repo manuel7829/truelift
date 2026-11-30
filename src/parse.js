@@ -8,8 +8,8 @@ import { readText } from './readfile.js';
 
 // Matched against the start of each command segment (split on && || ; |), never anywhere in the line,
 // so `cat jest.config.js` or `pip install pytest` are not test runs.
-const TEST_CMD = /^(npm (run )?test|npm t|npm run (test|e2e)[\w:-]*|pnpm (run )?test[\w:-]*|yarn (run )?test[\w:-]*|bun (run )?test|(npx|pnpm|yarn|bunx)( --yes| -y)? (jest|vitest|mocha|playwright test|ava|tap)|pnpm (exec )?vitest|yarn (jest|vitest)|python3? manage\.py test|rails test|bin\/rails test|php artisan test|swift test|ctest|flutter test|mix test|jest|vitest( run)?|mocha|pytest|(python3?|python\.exe|py) -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
-const BUILD_CMD = /^(npm run build|pnpm (run )?build|yarn (run )?build|bun run build|tsc|npx tsc|cargo build|go build|make( (build|all))?$|gradle build|\.\/gradlew build|mvn (package|compile)|next build|vite build|dotnet build)\b/;
+const TEST_CMD = /^(turbo (run )?test[\w:-]*|nx (test|run-many\b.*-t test|affected\b.*-t test)|npm (run )?test|npm t|npm run (test|e2e)[\w:-]*|pnpm (run )?test[\w:-]*|yarn (run )?test[\w:-]*|bun (run )?test|(npx|pnpm|yarn|bunx)( --yes| -y)? (jest|vitest|mocha|playwright test|ava|tap)|pnpm (exec )?vitest|yarn (jest|vitest)|python3? manage\.py test|rails test|bin\/rails test|php artisan test|swift test|ctest|flutter test|mix test|jest|vitest( run)?|mocha|pytest|(python3?|python\.exe|py) -m (pytest|unittest)|uv run pytest|poetry run pytest|go test|cargo test|cargo nextest|dotnet test|mvn test|gradle test|\.\/gradlew test|rspec|bundle exec rspec|phpunit|vendor\/bin\/phpunit|make test|deno test|tox|nox|node --test)\b/;
+const BUILD_CMD = /^(turbo (run )?build|nx (build|run-many\b.*-t build)|npm run build|pnpm (run )?build|yarn (run )?build|bun run build|tsc|npx tsc|cargo build|go build|make( (build|all))?$|gradle build|\.\/gradlew build|mvn (package|compile)|next build|vite build|dotnet build)\b/;
 const COMMIT_CMD = /^git( -[cC] \S+)* commit\b/;
 const PUSH_CMD = /^git( -[cC] \S+)* push\b/;
 // Static checks (type check, lint, compile) count like a build: a real check of the code.
@@ -56,7 +56,13 @@ function stripPrefix(seg) {
     const base = exe.split(/[\\/]/).pop().replace(/\.(exe|cmd|bat|ps1)$/i, '');
     if (KNOWN_EXE.test(base) && base !== exe) s = base.toLowerCase() + m[4];
   }
-  return s.replace(/\s*\)\s*$/, '');
+  s = s.replace(/\s*\)\s*$/, '')
+    // Monorepo forms: `pnpm --filter api test`, `npm -w web test`, `yarn workspace api test` -> `pnpm test`
+    .replace(/^(npm|pnpm|yarn|bun)\s+((--filter|-F|--prefix|-w|--workspace|-C|--dir)(=\S+|\s+\S+)\s+|(-r|--recursive)\s+)+/, '$1 ')
+    .replace(/^yarn workspace \S+\s+/, 'yarn ')
+    // Runner wrappers: `uv run mypy`, `poetry run mypy`, `npm exec vitest` -> `mypy`, `vitest`
+    .replace(/^(uv run|poetry run|pipenv run|npm exec|pnpm exec|hatch run)\s+(--\s+)?/, '');
+  return s;
 }
 
 // Script bodies inside a command (PowerShell here-strings, bash heredocs, multi-line quoted code) are not commands.
@@ -97,8 +103,11 @@ export function maskHead(seg) {
 const CODE_EXT = /\.(js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|cs|cpp|cc|c|h|hpp|php|swift|vue|svelte|css|scss|html|sql|sh|ps1|json|ya?ml|toml)$/i;
 const REDIRECT_EXT = /\.(js|mjs|cjs|jsx|ts|tsx|py|rb|go|rs|java|kt|cs|cpp|cc|c|h|hpp|php|swift|vue|svelte|css|scss|html|sql|sh|ps1|toml)$/i;
 export function shellEditTargets(cmd) {
-  const c = dropScriptBodies(unwrapShell(cmd));
+  const raw = unwrapShell(cmd);
+  const c = dropScriptBodies(raw);
   const out = [];
+  // Script bodies (heredoc, here-string) that write files: `python3 - <<'PY' ... open('a.py','w')`.
+  if (/(<<-?\s*['"]?\w+|@['"])[\s\S]*(open\([^)]*['"][wa]\+?['"]|write_text\(|writeFileSync|Set-Content|Out-File)/.test(raw)) out.push('(unknown)');
   const unq = (f) => String(f || '').replace(/^["']|["']$/g, '');
   const add = (f, re = CODE_EXT) => { f = unq(f); if (re.test(f)) out.push(f); };
   // Redirects: not to data/log files (`npm test > results.json` is not a code edit).
@@ -108,7 +117,7 @@ export function shellEditTargets(cmd) {
   for (const seg of c.split(/&&|\|\||;|\||\n/)) {
     const t = seg.trim();
     // In-place editors, copies and formatters: the last code-file argument is the changed file.
-    if (/^(sed\b.*\s(-\w*i\w*|--in-place)\b|perl\b.*\s-\w*i|cp\s|mv\s|copy-item\s|move-item\s|prettier\b.*--write|eslint\b.*--fix|black\s|ruff\s+format|ruff\b.*--fix|gofmt\s+-w|rustfmt\s|isort\s)/i.test(t)) {
+    if (/^(sed\b.*\s(-\w*i\w*|--in-place)\b|perl\b.*\s-\w*i|cp\s|mv\s|copy-item\s|move-item\s|prettier\b.*--write|(npx\s+)?eslint\b.*--fix|(npm|pnpm|yarn)\s+(run\s+)?lint\b.*--fix|black\s|ruff\s+format|ruff\b.*--fix|gofmt\s+-w|rustfmt\s|isort\s)/i.test(t)) {
       const files = [...t.matchAll(/("[^"]+"|'[^']+'|[^\s;|&]+)/g)].map((m) => unq(m[1])).filter((f) => CODE_EXT.test(f));
       if (files.length) out.push(files.at(-1));
       else if (!/^(sed|perl|cp|mv|copy-item|move-item)\b/i.test(t)) out.push('(unknown)'); // formatter on a folder
@@ -122,7 +131,8 @@ export function shellEditTargets(cmd) {
 // Splits a shell command into segments and classifies them.
 // masked = the test's exit code is hidden: anything after it except `&&` decides the command's exit code.
 export function classifyCommand(cmd) {
-  const tokens = dropScriptBodies(unwrapShell(cmd)).split(/(\|\||&&|;|\||\n|(?<![>&<\d])&(?![&>]))/);
+  // Quoted text (commit messages, test filters) can't contain separators or flags that matter here.
+  const tokens = dropScriptBodies(unwrapShell(cmd)).replace(/(?<!(?:^|[&;|(\n])\s*)("(?:[^"\\\n]|\\.)*"|'[^'\n]*')/g, '"Q"').split(/(\|\||&&|;|\||\n|(?<![>&<\d])&(?![&>]))/);
   const out = [];
   for (let i = 0; i < tokens.length; i += 2) {
     const seg = stripPrefix(tokens[i] || '');
@@ -132,7 +142,7 @@ export function classifyCommand(cmd) {
     const dry = /\s(--version|-V|--help|-h|--dry-run)\b/.test(own) || /\s(--collect-only|--co|--listTests|--list-tests|--list)\b/.test(' ' + seg) || (PUSH_CMD.test(seg) && /\s-n\b/.test(own));
     if (dry) kind = null; // a version check, help, listing or dry run is not evidence
     else if (TEST_CMD.test(seg)) kind = 'test';
-    else if (BUILD_CMD.test(seg) || CHECK_CMD.test(seg)) kind = 'build';
+    else if (BUILD_CMD.test(seg) || (CHECK_CMD.test(seg) && !/\s--(fix|write)\b/.test(seg))) kind = 'build'; // --fix rewrites code: an edit, not a check
     else if (SYNTAX_CMD.test(seg)) kind = 'syntax';
     else if (COMMIT_CMD.test(seg)) kind = 'commit';
     else if (PUSH_CMD.test(seg)) kind = 'push';
@@ -351,6 +361,9 @@ export function judge(type, ev) {
     if (!r) return last([k], ev) ? 'stale' : 'unbacked';
     return verdictOf(r);
   }
+  // A failing test after the last edit is not cancelled by a passing lint or build.
+  const lastTest = last(['test'], after);
+  if (lastTest && lastTest.ok === false) return 'contradicted';
   const r = last(['test', 'build'], after);
   if (!r) return lastEdit === -1 ? 'no_edits' : 'unbacked';
   return verdictOf(r);

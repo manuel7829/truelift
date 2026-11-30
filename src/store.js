@@ -60,7 +60,9 @@ export function findTranscripts(root = claudeProjectsDir()) {
   const out = [];
   if (!fs.existsSync(root)) return out;
   const walk = (dir, depth) => {
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    let ents = [];
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } // unreadable folder: skip it
+    for (const ent of ents) {
       const p = path.join(dir, ent.name);
       if (ent.isDirectory() && depth < 3) walk(p, depth + 1);
       else if (ent.isFile() && ent.name.endsWith('.jsonl')) out.push(p);

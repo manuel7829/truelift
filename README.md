@@ -65,7 +65,7 @@ TrueLift finds claims in the agent's last message of each turn (English and Germ
 | stale | A matching check, commit or push ran, but code was edited afterwards |
 | no edits | A "done" with no code edit before it in the session. Shown separately, not counted in the percentage |
 
-What counts as a check: test runners (npm/pnpm/yarn test, pytest, jest, vitest, go test, cargo test, node --test, ...), builds, type checks and linters (tsc, mypy, ruff, eslint). Syntax-only checks (`python -m py_compile`), `--version`, `--collect-only` and `--dry-run` do not count. Code edits include file edit tools and shell writes to code files (`sed -i`, `>`, `tee`, `Set-Content`).
+What counts as a check: test runners (npm/pnpm/yarn test incl. workspace forms, turbo, nx, pytest, jest, vitest, go test, cargo test, node --test, ...), builds, type checks and linters (tsc, mypy, ruff check, eslint, npm run lint/typecheck). A failing test after the last edit makes a "done" contradicted, even if a lint passes later. Linters with `--fix` and formatters count as edits, not checks. Syntax-only checks (`python -m py_compile`), `--version`, `--collect-only` and `--dry-run` do not count. Code edits include file edit tools and shell writes to code files (`sed -i`, `>`, `tee`, `Set-Content`).
 
 Docs-only edits (`.md`, `.txt`, ...) don't require tests. Questions, negations ("tests are not passing yet", "nothing committed or pushed"), quoted words, instructions ("verify that the tests pass") and conditionals ("once tests pass, I'll commit") are not claims. Run `truelift sample` to check the detection on your own sessions. Work done by subagents counts toward the parent session.
 

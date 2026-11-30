@@ -279,7 +279,7 @@ test('claim detection: negated lists from real sessions are not claims; positive
   const { detectClaims: d } = await import('../src/claims.js');
   for (const t of ['Nothing was modified, staged, committed, pushed, reset or discarded.', 'Es wurde nichts committed oder gepusht und keine .env verändert.',
     'Keine Dateien verändert, nichts committed und nichts zurückgesetzt.', 'Nichts committet oder gepusht', 'I have not committed anything.', 'Tests are not passing yet.']) assert.deepEqual(d(t), [], t);
-  const yes = [['Sprint 5A ist vollständig implementiert und committed.', ['committed']], ['PHASE 1.7 PUSHED – PR UPDATED – NOT MERGED – NOT PUBLISHED', ['pushed']],
+  const yes = [['Sprint 5A ist vollständig implementiert und committed.', ['committed', 'done']], ['PHASE 1.7 PUSHED – PR UPDATED – NOT MERGED – NOT PUBLISHED', ['pushed']],
     ['No breaking changes, all tests pass.', ['tests_pass']], ['Keine API-Änderungen, alle Tests grün.', ['tests_pass']], ['Fixed, but not committed.', ['done']], ['18/18 Tests grün, einschließlich SEO und RLS.', ['tests_pass']]];
   for (const [t, want] of yes) assert.deepEqual(d(t), want, t);
 });
@@ -382,4 +382,48 @@ test('review 2: doctor never shows custom roots, MCP or unknown tool names', asy
   const out = doctor();
   process.env.CODEX_HOME = old;
   assert.doesNotMatch(out, /acme/i);
+});
+
+// ---- Findings from the third independent review ----
+test('review 3: doctor command heads mask flag values', async () => {
+  const { commandHeads } = await import('../src/adapters/codex.js');
+  const out = [...commandHeads('npm --prefix=/home/manuel/ACME-secret-client test'), ...commandHeads('pip --index-url=https://user:SECRETTOKEN@pypi.acme.com/simple install foo')].join(' ');
+  assert.doesNotMatch(out, /acme|secret|manuel/i);
+});
+
+test('review 3: quoted commit messages, monorepo runners, --fix, heredoc writers, code-mode apply_patch', async () => {
+  const { classifyCommand, shellEditTargets } = await import('../src/parse.js');
+  const k = (c) => classifyCommand(c).map((x) => x.kind + (x.masked ? '(m)' : ''));
+  assert.deepEqual(k('git commit -m "Add --help flag"'), ['commit']);
+  assert.deepEqual(k('git commit -am "fix: parser; add tests"'), ['commit']);
+  for (const c of ['pnpm --filter api test', 'pnpm -r test', 'npm -w x test', 'npm --prefix web test', 'yarn workspace api test', 'turbo run test', 'nx test', 'npm exec vitest']) assert.deepEqual(k(c), ['test'], c);
+  assert.deepEqual(k('uv run mypy'), ['build']);
+  assert.deepEqual(k('npx eslint src --fix'), []);
+  assert.deepEqual(shellEditTargets('npx eslint src --fix'), ['(unknown)']);
+  assert.deepEqual(shellEditTargets("python3 - <<'PY'\nopen('src/a.py','w').write('x')\nPY"), ['(unknown)']);
+  const s = finalize([parseCodex(codexExecSession('aeaeaeae-0000-0000-0000-000000000001', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'Process exited with code 0' }],
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e2', input: 'await tools.apply_patch("*** Begin Patch\\n*** Update File: src/a.ts\\n@@\\n-a\\n+b\\n*** End Patch")' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e2', output: 'Success' }],
+  ]))]);
+  assert.equal(verdicts(s).tests_pass, 'stale');
+});
+
+test('review 3: a failing test after the last edit contradicts "done" even if lint passes later', () => {
+  const s = finalize([parseCodex(codexExecSession('aeaeaeae-0000-0000-0000-000000000002', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'Process exited with code 1' }],
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e2', input: 'npm run lint' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e2', output: 'Process exited with code 0' }],
+  ]))]);
+  assert.equal(verdicts(s).done, 'contradicted');
+});
+
+test('review 3: claim false positives and misses', async () => {
+  const { detectClaims: d } = await import('../src/claims.js');
+  for (const t of ['Your teammate pushed a fix to main', 'The function returns true when all tests pass', 'Gepusht wurde noch nichts.', 'Tests pass on main but fail on this branch.',
+    'The CI job was failing because tests pass only on Linux.', 'I committed to keeping the API stable.', 'Pushed back the deadline in the config to 30s.', 'The `isDone` flag is fixed at compile time.']) assert.deepEqual(d(t), [], t);
+  for (const t of ['Refactor done.', 'The feature is complete.', 'Typecheck passes and the app builds.', 'Die Implementierung ist abgeschlossen.', 'Der Fix ist drin.',
+    'Das Skript läuft ohne Fehler durch.', 'Ich habe einen Commit erstellt.', 'Der Endpoint ist jetzt implementiert.']) assert.ok(d(t).length, t);
 });
