@@ -51,10 +51,10 @@ export const commandKinds = (cmd) => classifyCommand(cmd);
 
 // Records the result of a shell command that ran tests/builds/commits.
 // exitCode: number, or null when the output doesn't say (still running, truncated).
-export function commandResult(r, kinds, { exitCode, output, failed, ts }) {
+export function commandResult(r, kinds, { exitCode, output, failed, ts, seq }) {
   const err = failed === true || (typeof exitCode === 'number' && exitCode !== 0);
   if (err) r.toolErrors++;
-  for (const k of kinds) {
+  kinds.forEach((k, i) => {
     let ok = !err;
     if (k.kind === 'test') {
       if (FAIL_OUT.test(output || '')) ok = false;
@@ -66,8 +66,9 @@ export function commandResult(r, kinds, { exitCode, output, failed, ts }) {
       ok = null;
     }
     if (k.kind === 'build') r.builds++;
-    r.events.push({ t: k.kind, ok, ts: ts || null, seq: r._seq++ });
-  }
+    // seq: position reserved when the command was seen (adapters that resolve results later).
+    r.events.push({ t: k.kind, ok, ts: ts || null, seq: typeof seq === 'number' ? seq + i / 100 : r._seq++ });
+  });
 }
 
 export function finish(r) {

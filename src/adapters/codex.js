@@ -38,6 +38,39 @@ function patchFiles(input) {
   return files;
 }
 
+// Newer Codex (0.16x) runs commands through a freeform custom tool "exec".
+const CUSTOM_EXEC = new Set(['exec', 'shell', 'exec_command']);
+const ITEM_CMD = new Set(['commandExecution', 'command_execution', 'CommandExecution', 'exec_command']);
+
+// Pull shell commands out of a freeform exec input: JSON, JS-like tool calls, or a plain command line.
+export function customExecCommands(input) {
+  const s = String(input ?? '').trim();
+  if (!s) return [];
+  try { const j = JSON.parse(s); const c = commandString(j); if (c) return [c]; } catch { /* not JSON */ }
+  const found = [];
+  for (const m of s.matchAll(/\b(?:cmd|command)\s*:\s*(["'`])((?:\\.|(?!\1).)*)\1/gs)) found.push(m[2].replace(/\\(["'`\\])/g, '$1'));
+  if (found.length) return found;
+  if (/\b(await|const|let|function|=>)\b|tools\./.test(s)) return []; // JS without a recognisable command
+  return [s];
+}
+
+export function shapeOfExecInput(input) {
+  const s = String(input ?? '').trim();
+  try { const j = JSON.parse(s); return j && typeof j === 'object' ? 'json{' + Object.keys(j).sort().join(',') + '}' : 'json-scalar'; } catch { /* */ }
+  if (/\b(?:cmd|command)\s*:\s*["'`]/.test(s)) return 'js-with-cmd';
+  if (/\b(await|const|let|function|=>)\b|tools\./.test(s)) return 'js-other';
+  return 'plain-text';
+}
+
+export function exitShape(output) {
+  const o = typeof output === 'string' ? output : JSON.stringify(output ?? '');
+  if (/Process exited with code -?\d+/.test(o)) return 'process-exited';
+  if (/Exit code: -?\d+/.test(o)) return 'exit-code';
+  if (/"exit_code"\s*:/.test(o)) return 'json-exit_code';
+  if (/exit(ed)?[ _]?code/i.test(o)) return 'other-exit-text';
+  return 'no-exit-info';
+}
+
 const textOf = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('\n') : typeof content === 'string' ? content : '');
 
 export function parseCodex(file, { salt = '' } = {}) {
@@ -45,6 +78,8 @@ export function parseCodex(file, { salt = '' } = {}) {
   const pending = new Map();
   let model = 'unknown';
   let lastTotal = null;
+  const execCalls = []; // custom exec calls, used only if the file has no item_completed command items
+  const itemCmds = [];
   for (const line of readText(file).split('\n')) {
     if (!line.trim()) continue;
     let e;
@@ -61,6 +96,11 @@ export function parseCodex(file, { salt = '' } = {}) {
     } else if (e.type === 'turn_context') {
       if (typeof p.model === 'string') model = p.model;
       if (p.cwd && !r.project) r.project = hash(p.cwd, salt);
+    } else if (e.type === 'event_msg' && p.type === 'item_completed' && p.item && ITEM_CMD.has(p.item.type)) {
+      const it = p.item;
+      const cmd = Array.isArray(it.command) ? commandString({ command: it.command }) : String(it.command ?? it.cmd ?? '');
+      const code = it.exit_code ?? it.exitCode;
+      itemCmds.push({ seq: r._seq++, cmd, code: typeof code === 'number' ? code : null, out: String(it.aggregated_output ?? it.aggregatedOutput ?? it.output ?? ''), ts });
     } else if (e.type === 'event_msg' && p.type === 'token_count' && p.info && p.info.total_token_usage) {
       lastTotal = { usage: p.info.total_token_usage, model };
     } else if (e.type === 'response_item') {
@@ -89,8 +129,23 @@ export function parseCodex(file, { salt = '' } = {}) {
       } else if (p.type === 'custom_tool_call') {
         r.toolCalls++;
         if (p.name === 'apply_patch') editEvent(r, patchFiles(p.input), ts);
+        else if (CUSTOM_EXEC.has(p.name)) {
+          for (const cmd of customExecCommands(p.input)) {
+            if (/\bapply_patch\b/.test(cmd)) editEvent(r, patchFiles(cmd), ts);
+            execCalls.push({ seq: r._seq++, id: p.call_id || p.id, cmd, ts });
+          }
+        }
+      } else if (p.type === 'custom_tool_call_output') {
+        for (const c of execCalls) if (c.id && c.id === p.call_id && c.output === undefined) c.output = p.output;
       }
     }
+  }
+  // item_completed records are authoritative (command + exit code); else fall back to custom exec calls.
+  const runs = itemCmds.length ? itemCmds.map((c) => ({ ...c, exit: { code: c.code, text: c.out } }))
+    : execCalls.map((c) => ({ ...c, exit: exitCodeOf(c.output) }));
+  for (const c of runs) {
+    const kinds = commandKinds(c.cmd);
+    if (kinds.length) commandResult(r, kinds, { exitCode: c.exit.code, output: c.exit.text, ts: c.ts, seq: c.seq });
   }
   if (lastTotal) {
     // total_token_usage is cumulative for the session; input_tokens includes cached input.

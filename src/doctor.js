@@ -1,3 +1,4 @@
+import { shapeOfExecInput, exitShape } from './adapters/codex.js';
 // `truelift doctor`: explains what TrueLift finds on this machine. Prints structure only, never content.
 import fs from 'node:fs';
 import { readText } from './readfile.js';
@@ -24,6 +25,10 @@ function shape(file, max = 400) {
       // Tool names only (e.g. exec_command, apply_patch), never arguments or output.
       const tool = pl && (pl.type === 'function_call' || pl.type === 'custom_tool_call' || pl.type === 'local_shell_call') ? pl.name || pl.type : null;
       if (tool) { const k = `tool:${String(tool).slice(0, 40)}`; counts[k] = (counts[k] || 0) + 1; }
+      const bump = (k) => { counts[k] = (counts[k] || 0) + 1; };
+      if (pl && pl.type === 'custom_tool_call' && pl.name !== 'apply_patch') bump(`input-shape:${String(pl.name).slice(0, 20)}:${shapeOfExecInput(pl.input)}`);
+      if (pl && pl.type === 'custom_tool_call_output') bump(`output-shape:${exitShape(pl.output)}`);
+      if (pl && pl.type === 'item_completed' && pl.item && typeof pl.item === 'object') bump(`item:${String(pl.item.type).slice(0, 30)}{${Object.keys(pl.item).sort().join(',').slice(0, 120)}}`);
       const msg = o && o.message && Array.isArray(o.message.content) ? o.message.content : [];
       for (const b of msg) if (b && b.type === 'tool_use') { const k = `tool:${String(b.name).slice(0, 40)}`; counts[k] = (counts[k] || 0) + 1; }
     }

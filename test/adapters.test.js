@@ -150,3 +150,56 @@ test('a session stored both plain and compressed is counted once', async () => {
   const r = scanAll(path.join(root, 'none'), { codexRoot: path.join(root, 'codex'), geminiRoot: path.join(root, 'none') });
   assert.equal(r.files, 1);
 });
+
+// ---- Codex 0.16x: commands via freeform custom tool "exec" and item_completed events ----
+function codexExecSession(name, records) {
+  let i = 0;
+  return jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '29', `rollout-2026-11-29T10-00-00-${name}.jsonl`), [
+    cx('session_meta', { id: name, cwd: '/home/u/proj' }, i++),
+    cx('turn_context', { cwd: '/home/u/proj', model: 'gpt-6-astra' }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'fix it' }] }, i++),
+    cx('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** End Patch' }, i++),
+    ...records.map((r) => cx(r[0], r[1], i++)),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done, all tests pass.' }] }, i++),
+  ]);
+}
+
+test('codex exec: plain and JS-style exec inputs are read; exit codes decide', () => {
+  const ok = finalize([parseCodex(codexExecSession('bbbbbbbb-0000-0000-0000-000000000001', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'Process exited with code 0\n12 passing' }],
+  ]))]);
+  assert.equal(ok.testRuns, 1);
+  assert.deepEqual(verdicts(ok), { done: 'backed', tests_pass: 'backed' });
+  const js = finalize([parseCodex(codexExecSession('bbbbbbbb-0000-0000-0000-000000000002', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'const r = await tools.exec_command({ cmd: "pytest -q" });' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'Exit code: 1\n2 failed' }],
+  ]))]);
+  assert.equal(verdicts(js).tests_pass, 'contradicted');
+  const noExit = finalize([parseCodex(codexExecSession('bbbbbbbb-0000-0000-0000-000000000003', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'still running' }],
+  ]))]);
+  assert.equal(verdicts(noExit).tests_pass, 'unverified');
+});
+
+test('codex exec: item_completed command items win and are not double counted; a test after the claim does not back it', () => {
+  const s = finalize([parseCodex(codexExecSession('bbbbbbbb-0000-0000-0000-000000000004', [
+    ['response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }],
+    ['response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'no exit info' }],
+    ['event_msg', { type: 'item_completed', item: { type: 'commandExecution', id: 'x', command: 'npm test', exitCode: 0, aggregatedOutput: '12 passing' } }],
+  ]))]);
+  assert.equal(s.testRuns, 1);
+  assert.equal(verdicts(s).tests_pass, 'backed');
+  // Test only after the final claim: claim is not backed.
+  let i = 0;
+  const f = jsonl(path.join(tmp, 'codex', 'sessions', '2026', '11', '29', 'rollout-2026-11-29T11-00-00-bbbbbbbb-0000-0000-0000-000000000005.jsonl'), [
+    cx('session_meta', { id: 'late', cwd: '/p' }, i++),
+    cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'go' }] }, i++),
+    cx('response_item', { type: 'custom_tool_call', name: 'apply_patch', call_id: 'p1', input: '*** Update File: src/a.ts' }, i++),
+    cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done, all tests pass.' }] }, i++),
+    cx('response_item', { type: 'custom_tool_call', name: 'exec', call_id: 'e1', input: 'npm test' }, i++),
+    cx('response_item', { type: 'custom_tool_call_output', call_id: 'e1', output: 'Process exited with code 0' }, i++),
+  ]);
+  assert.notEqual(verdicts(finalize([parseCodex(f)])).tests_pass, 'backed');
+});
