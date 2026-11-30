@@ -69,7 +69,8 @@ export function doctor() {
         if (r.parentId || r.sidechainOnly) subFiles++;
         const model = Object.entries(r.models).sort((a, b) => (b[1].input + b[1].output + b[1].cacheRead) - (a[1].input + a[1].output + a[1].cacheRead))[0]?.[0] || 'none';
         const key = `${model} [${(r.format && r.format.path) || name.split(' ')[0].toLowerCase()}]`;
-        const m = (byModel[key] ||= { files: 0, prompts: 0, toolCalls: 0, edits: 0, tests: 0, builds: 0, commits: 0, claims: 0, verdicts: {} });
+        const m = (byModel[key] ||= { heads: {}, files: 0, prompts: 0, toolCalls: 0, edits: 0, tests: 0, builds: 0, commits: 0, claims: 0, verdicts: {} });
+        for (const [h, n] of Object.entries((r.format && r.format.heads) || {})) m.heads[h] = (m.heads[h] || 0) + n;
         m.files++; m.prompts += r.prompts; m.toolCalls += r.toolCalls;
         for (const ev of r.events) { if (ev.t === 'edit') m.edits++; else if (ev.t === 'test') m.tests++; else if (ev.t === 'build') m.builds++; else if (ev.t === 'commit' || ev.t === 'push') m.commits++; }
         if (r.format && r.format.path === 'custom-exec' && name.startsWith('Codex')) {
@@ -100,6 +101,10 @@ export function doctor() {
       for (const [k, n] of top(skel.exit)) log(`    ${n}x ${k}`);
     }
     for (const [k, m] of rows) log(`    ${k.padEnd(34)} ${m.files} | ${m.prompts} | ${m.toolCalls} | ${m.edits} | ${m.tests} | ${m.builds} | ${m.commits} | ${m.claims} -> ${JSON.stringify(m.verdicts)}`);
+    for (const [k, m] of rows) {
+      const h = Object.entries(m.heads).sort((a, b) => b[1] - a[1]).slice(0, 15);
+      if (h.length) log(`  most common command starts, ${k}: ${h.map(([w, n]) => `${w} ${n}`).join(' | ')}`);
+    }
     if (all.length) {
       // Newest file by name (Codex names contain the date); fall back to last listed.
       const f = [...all].sort().at(-1);

@@ -1,6 +1,6 @@
 {
   "name": "truelift",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Measures what your coding agent actually did: were its 'done' claims backed by tests, which skills and MCP servers you use, what each session cost. 100% local.",
   "author": {
     "name": "TrueLift"

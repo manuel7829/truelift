@@ -108,6 +108,14 @@ function changePaths(changes) {
   return [];
 }
 
+// Structure only: first word(s) of each command segment, script names masked to their extension.
+const TWO_WORD = /^(python3?|python\.exe|py|npm|npx|pnpm|yarn|node|git|dotnet|cargo|go|uv|poetry|pip|pip3)$/i;
+export function commandHeads(cmd) {
+  const mask = (w) => (/[\\/]/.test(w) || /\.\w{1,5}$/.test(w) ? '*' + ((w.match(/\.\w{1,5}$/) || [''])[0]) : w.toLowerCase().slice(0, 24));
+  return unwrapShell(cmd).split(/\|\||&&|;|\||\n/).map((seg) => seg.trim().replace(/^((\w+=\S*\s+)|(\$env:\w+\s*=\s*\S+\s*))*/, '').split(/\s+/).filter(Boolean))
+    .filter((t) => t.length).map((t) => (TWO_WORD.test(t[0]) && t[1] ? `${mask(t[0])} ${t[1].startsWith('-') ? t[1] + (t[2] ? ' ' + mask(t[2]) : '') : mask(t[1])}` : mask(t[0])));
+}
+
 const textOf = (content) => (Array.isArray(content) ? content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('\n') : typeof content === 'string' ? content : '');
 
 export function parseCodex(file, { salt = '' } = {}) {
@@ -193,7 +201,9 @@ export function parseCodex(file, { salt = '' } = {}) {
   // item_completed records are authoritative (command + exit code); else fall back to custom exec calls.
   const runs = itemCmds.length ? itemCmds.map((c) => ({ ...c, exit: { code: c.code, text: c.out } }))
     : execCalls.map((c) => ({ ...c, exit: exitCodeOf(c.output) }));
+  r.format.heads = {};
   for (const c of runs) {
+    for (const h of commandHeads(c.cmd)) r.format.heads[h] = (r.format.heads[h] || 0) + 1;
     const kinds = commandKinds(c.cmd);
     if (kinds.length) commandResult(r, kinds, { exitCode: c.exit.code, output: c.exit.text, ts: c.ts, seq: c.seq });
   }
