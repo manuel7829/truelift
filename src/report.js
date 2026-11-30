@@ -107,7 +107,7 @@ export function renderText(r) {
     L.push(`  backed by evidence      ${c.backed}  (${pct(c.backedRate)})`);
     L.push(`  no evidence in session  ${c.unbacked}`);
     L.push(`  contradicted (failed)   ${c.contradicted}`);
-    L.push(`  unverified (exit code hidden by a pipe or ||) ${c.unverified}`);
+    L.push(`  unverified (result not visible: pipe, || or no exit code) ${c.unverified}`);
     L.push(`  stale (code changed after last test) ${c.stale}`);
   }
   if (r.byModel.length) {

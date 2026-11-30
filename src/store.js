@@ -29,7 +29,9 @@ export function loadSessions() {
 
 export function saveSession(s) {
   if (!s || !s.sessionId) return false;
-  fs.appendFileSync(file(), JSON.stringify(s) + '\n');
+  // Defense in depth: claim sentences exist only in `truelift sample` and are never written to disk.
+  const clean = { ...s, claims: (s.claims || []).map(({ text, ...c }) => c) };
+  fs.appendFileSync(file(), JSON.stringify(clean) + '\n');
   return true;
 }
 

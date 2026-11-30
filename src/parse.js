@@ -2,7 +2,7 @@
 // Only counts and categories leave this module: no code, no prompts, no file paths.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { detectClaims } from './claims.js';
+import { detectClaims, detectClaimSentences, sampling } from './claims.js';
 import { readText } from './readfile.js';
 
 // Matched against the start of each command segment (split on && || ; |), never anywhere in the line,
@@ -118,7 +118,7 @@ export function parseRaw(file, { salt = '' } = {}) {
   let seq = 0;
   let lastText = null; // {types, model, ts, seq}
   const closeTurn = () => {
-    if (lastText) for (const type of lastText.types) r.claims.push({ type, model: lastText.model, ts: lastText.ts, seq: lastText.seq });
+    if (lastText) for (const type of lastText.types) r.claims.push({ type, model: lastText.model, ts: lastText.ts, seq: lastText.seq, ...(lastText.texts ? { text: lastText.texts[type] } : {}) });
     lastText = null;
   };
   const addUsage = (model, u) => {
@@ -168,7 +168,7 @@ export function parseRaw(file, { salt = '' } = {}) {
             if (kinds.length) pending.set(b.id, kinds);
           }
         } else if (b.type === 'text' && !side && model !== '<synthetic>' && typeof b.text === 'string' && b.text.trim()) {
-          lastText = { types: detectClaims(b.text), model, ts, seq: seq++ };
+          lastText = { types: detectClaims(b.text), texts: sampling.on ? Object.fromEntries(detectClaimSentences(b.text).map((c) => [c.type, c.sentence])) : null, model, ts, seq: seq++ };
         }
       }
     } else if (e.type === 'user') {
@@ -265,7 +265,7 @@ export function finalize(raws) {
     }
     return out.concat(mainEv.slice(i));
   };
-  s.claims = main.claims.map((c) => ({ type: c.type, model: c.model, verdict: judge(c.type, ordered(c)) }));
+  s.claims = main.claims.map((c) => ({ type: c.type, model: c.model, verdict: judge(c.type, ordered(c)), ...(c.text ? { text: c.text } : {}) }));
   return s;
 }
 

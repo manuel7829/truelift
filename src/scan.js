@@ -57,12 +57,15 @@ export function scanAll(claudeRoot, opts = {}) {
     } catch { failed++; }
   }
   let ok = 0;
+  const collected = [];
   for (const [key, raws] of groups) {
     const s = finalize(raws);
     if (s && !s.sessionId) s.sessionId = key;
     if (s && raws.every((x) => x.sidechainOnly)) s.sessionId = key; // parent file missing: keep the parent's id
+    if (opts.collect) { if (s) collected.push(s); continue; }
     if (saveSession(s)) ok++;
   }
+  if (opts.collect) return collected;
   return { files: files.length, ok, failed, total: compact() };
 }
 

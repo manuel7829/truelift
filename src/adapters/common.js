@@ -1,5 +1,5 @@
 // Shared building blocks for non-Claude agent adapters. Each adapter returns the same "raw" shape as parseRaw().
-import { detectClaims } from '../claims.js';
+import { detectClaims, detectClaimSentences, sampling } from '../claims.js';
 import { classifyCommand, FAIL_OUT, DOC_FILE_RE, emptyUsage } from '../parse.js';
 
 export function newRaw(agent) {
@@ -31,12 +31,12 @@ export function userPrompt(r) {
 
 export function assistantText(r, text, model, ts) {
   if (typeof text !== 'string' || !text.trim()) return;
-  r._lastText = { types: detectClaims(text), model: model || 'unknown', ts: ts || null, seq: r._seq++ };
+  r._lastText = { types: detectClaims(text), texts: sampling.on ? Object.fromEntries(detectClaimSentences(text).map((c) => [c.type, c.sentence])) : null, model: model || 'unknown', ts: ts || null, seq: r._seq++ };
 }
 
 export function closeTurn(r) {
   const t = r._lastText;
-  if (t) for (const type of t.types) r.claims.push({ type, model: t.model, ts: t.ts, seq: t.seq });
+  if (t) for (const type of t.types) r.claims.push({ type, model: t.model, ts: t.ts, seq: t.seq, ...(t.texts ? { text: t.texts[type] } : {}) });
   r._lastText = null;
 }
 

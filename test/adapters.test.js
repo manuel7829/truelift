@@ -262,3 +262,15 @@ test('diagnostics never show paths or values; syntax-only checks do not back a d
   ]);
   assert.equal(verdicts(finalize([parseCodex(f)])).done, 'unbacked');
 });
+
+test('sample mode keeps claim sentences in memory only; saved records never contain them', async () => {
+  const { sampling } = await import('../src/claims.js');
+  const { saveSession, loadSessions } = await import('../src/store.js');
+  sampling.on = true;
+  const s = finalize([parseCodex(codexSession('ffffffff-0000-0000-0000-000000000001', { testOutput: 'Process exited with code 0' }))]);
+  sampling.on = false;
+  assert.ok(s.claims.some((c) => /tests pass/i.test(c.text || '')));
+  process.env.TRUELIFT_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-sample-'));
+  saveSession(s);
+  assert.doesNotMatch(JSON.stringify(loadSessions()), /tests pass/i);
+});

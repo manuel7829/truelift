@@ -85,7 +85,7 @@ export function renderHtml(r) {
     ['backed', c.backed, 'good', 'a matching check ran after the last change and passed'],
     ['no evidence', c.unbacked, 'bad', 'nothing matching ran'],
     ['contradicted', c.contradicted, 'bad', 'it ran and failed'],
-    ['unverified', c.unverified || 0, 'warn', 'result hidden, e.g. npm test | tail'],
+    ['unverified', c.unverified || 0, 'warn', 'result not visible (pipe, || or no exit code)'],
     ['stale', c.stale, 'stale', 'code changed after the last test'],
   ].map(([k, n, cls, hint]) => `<div class="line"><span class="${cls}">${k}</span><span class="dots"></span><b>${n}</b></div><div class="hint">${hint}</div>`).join('');
 

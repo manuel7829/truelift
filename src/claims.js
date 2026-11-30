@@ -13,9 +13,16 @@ const RULES = [
   ['done', /^(done|fertig|erledigt)\b|\b(all done|is done|now works|works now|it works|everything works|(has been |is |are )?(fixed|resolved)|successfully implemented|erledigt|fertig( implementiert)?|funktioniert (jetzt|wieder|einwandfrei)|behoben|gefixt)\b/i],
 ];
 
+// Local spot-check mode (`truelift sample`): keep the claim sentence in memory. Never stored or sent.
+export const sampling = { on: false };
+
 export function detectClaims(text) {
+  return [...new Set(detectClaimSentences(text).map((c) => c.type))];
+}
+
+export function detectClaimSentences(text) {
   if (!text) return [];
-  const found = new Set();
+  const found = [];
   const sentences = String(text)
     .replace(/```[\s\S]*?```/g, ' ') // ignore code blocks
     .split(/(?<=[.!?])\s+|\n+/);
@@ -33,8 +40,8 @@ export function detectClaims(text) {
       if (NEG_NEAR.test(window)) continue;
       if (type === 'tests_pass' && (FAIL_COUNT.test(s) || /\b0 (of|von|\/) ?\d/.test(s))) continue;
       if (type === 'committed' && /\b(committed nothing|nothing to commit)\b/i.test(s)) continue;
-      found.add(type);
+      if (!found.some((f) => f.type === type)) found.push({ type, sentence: s.slice(0, 220) });
     }
   }
-  return [...found];
+  return found;
 }

@@ -54,6 +54,22 @@ switch (cmd) {
     if (opt('scan', false)) scan(claudeProjectsDir());
     report();
     break;
+  case 'sample': {
+    // Local spot check: shows random claim sentences with their verdict. Printed only, never stored or sent.
+    const { sampling } = await import('../src/claims.js');
+    sampling.on = true;
+    const n = Number(opt('n', 20)) || 20;
+    const days = Number(opt('days', 365)) || 365;
+    const since = new Date(Date.now() - days * 864e5).toISOString();
+    const want = opt('verdict', null);
+    const all = scanAll(claudeProjectsDir(), { collect: true }).filter((s) => !s.endedAt || s.endedAt >= since)
+      .flatMap((s) => s.claims.map((c) => ({ ...c, agent: s.agent }))).filter((c) => c.text && (!want || want === true || c.verdict === want));
+    for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+    console.log(`TrueLift sample: ${Math.min(n, all.length)} of ${all.length} claims (shown here only, not stored, not sent)\n`);
+    for (const c of all.slice(0, n)) console.log(`[${c.verdict}] ${c.type} | ${c.agent} ${c.model}\n  "${c.text}"\n`);
+    console.log('Check: is each line really the agent saying it finished / tests pass / committed? Note the ones that are not.');
+    break;
+  }
   case 'doctor':
     console.log(doctor());
     break;
@@ -69,6 +85,8 @@ switch (cmd) {
     console.log(`truelift: what did your coding agent actually do?
 
   truelift scan                 read existing sessions: Claude Code, Codex CLI, Gemini CLI
+  truelift sample [--n 20]      spot-check: random claim sentences + verdict (local only)
+       --verdict unbacked       only one verdict (backed, unbacked, contradicted, unverified, stale)
   truelift report [--days 7]    weekly report in the terminal
        --html [file]            also write a self-contained HTML report
        --json                   raw numbers
