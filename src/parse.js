@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { detectClaims } from './claims.js';
+import { readText } from './readfile.js';
 
 // Matched against the start of each command segment (split on && || ; |), never anywhere in the line,
 // so `cat jest.config.js` or `pip install pytest` are not test runs.
@@ -63,7 +64,7 @@ export const emptyUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite
 
 // Reads one transcript file. Returns raw material; call finalize() to judge claims.
 export function parseRaw(file, { salt = '' } = {}) {
-  const raw = fs.readFileSync(file, 'utf8');
+  const raw = readText(file);
   const r = {
     sessionId: null, project: null, startedAt: null, endedAt: null,
     models: {}, tokens: emptyUsage(), prompts: 0, toolCalls: 0, toolErrors: 0,

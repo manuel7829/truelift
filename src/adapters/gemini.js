@@ -4,13 +4,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hash } from '../parse.js';
+import { readText } from '../readfile.js';
 import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, commandKinds, commandResult, finish, textDeep } from './common.js';
 
 const EDIT_TOOLS = new Set(['replace', 'write_file', 'edit']);
 const contentText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('\n') : '');
 
 function readRecords(file) {
-  const raw = fs.readFileSync(file, 'utf8');
+  const raw = readText(file);
   let meta = {};
   let errors = 0;
   const order = [];
@@ -20,7 +21,7 @@ function readRecords(file) {
     if (!byId.has(id)) order.push(id);
     byId.set(id, m); // later writes of the same message replace earlier ones
   };
-  if (file.endsWith('.json')) {
+  if (file.replace(/\.zst$/, '').endsWith('.json')) {
     try {
       const j = JSON.parse(raw);
       meta = j || {};

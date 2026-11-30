@@ -31,12 +31,15 @@ function walk(root, maxDepth, accept) {
 }
 
 export function sources({ claudeRoot, codexRoot = codexDir(), geminiRoot = geminiDir() } = {}) {
-  return [
+  const list = [
     ...findTranscripts(claudeRoot).map((f) => [f, parseRaw]),
-    ...walk(path.join(codexRoot, 'sessions'), 4, (p) => /rollout-.*\.jsonl$/.test(p)).map((f) => [f, parseCodex]),
-    ...walk(path.join(codexRoot, 'archived_sessions'), 1, (p) => /rollout-.*\.jsonl$/.test(p)).map((f) => [f, parseCodex]),
-    ...walk(geminiRoot, 3, (p) => p.includes(`${path.sep}chats${path.sep}`) && /\.jsonl?$/.test(p)).map((f) => [f, parseGemini]),
+    ...walk(path.join(codexRoot, 'sessions'), 4, (p) => /rollout-.*\.jsonl(\.zst)?$/.test(p)).map((f) => [f, parseCodex]),
+    ...walk(path.join(codexRoot, 'archived_sessions'), 1, (p) => /rollout-.*\.jsonl(\.zst)?$/.test(p)).map((f) => [f, parseCodex]),
+    ...walk(geminiRoot, 3, (p) => p.includes(`${path.sep}chats${path.sep}`) && /\.jsonl?(\.zst)?$/.test(p)).map((f) => [f, parseGemini]),
   ];
+  // If a session exists both plain and compressed, read it once (the plain file is the live one).
+  const plain = new Set(list.map(([f]) => f));
+  return list.filter(([f]) => !(f.endsWith('.zst') && plain.has(f.slice(0, -4))));
 }
 
 export function scanAll(claudeRoot, opts = {}) {

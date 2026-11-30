@@ -1,5 +1,6 @@
 // `truelift doctor`: explains what TrueLift finds on this machine. Prints structure only, never content.
 import fs from 'node:fs';
+import { readText } from './readfile.js';
 import path from 'node:path';
 import { claudeProjectsDir, findTranscripts } from './store.js';
 import { codexDir, geminiDir, sources } from './scan.js';
@@ -12,7 +13,7 @@ function shape(file, max = 400) {
   const counts = {};
   let n = 0;
   try {
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    for (const line of readText(file).split('\n')) {
       if (!line.trim()) continue;
       if (++n > max) break;
       let o; try { o = JSON.parse(line); } catch { counts['<not json>'] = (counts['<not json>'] || 0) + 1; continue; }

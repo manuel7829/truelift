@@ -1,6 +1,6 @@
 // OpenAI Codex CLI rollout files: $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl
 // Format checked against openai/codex source (Nov 2026): {"timestamp","type","payload"} per line.
-import fs from 'node:fs';
+import { readText } from '../readfile.js';
 import { hash } from '../parse.js';
 import { newRaw, touchTime, addUsage, userPrompt, assistantText, editEvent, commandKinds, commandResult, finish } from './common.js';
 
@@ -45,7 +45,7 @@ export function parseCodex(file, { salt = '' } = {}) {
   const pending = new Map();
   let model = 'unknown';
   let lastTotal = null;
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of readText(file).split('\n')) {
     if (!line.trim()) continue;
     let e;
     try { e = JSON.parse(line); } catch { r.parseErrors++; continue; }
@@ -102,7 +102,7 @@ export function parseCodex(file, { salt = '' } = {}) {
     });
   }
   if (!r.sessionId) {
-    const m = file.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+    const m = file.replace(/\.zst$/, '').match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
     r.sessionId = m ? m[1] : null;
   }
   if (r.sessionId) r.sessionId = 'codex:' + r.sessionId;

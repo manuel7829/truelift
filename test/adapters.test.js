@@ -117,3 +117,36 @@ test('scan picks up Claude Code, Codex and Gemini sessions together', () => {
   assert.ok(agents.includes('codex') && agents.includes('gemini-cli'));
   delete process.env.TRUELIFT_DATA;
 });
+
+test('codex: zstd-compressed rollouts (*.jsonl.zst) are read and found by scan', async () => {
+  const zlib = await import('node:zlib');
+  if (typeof zlib.zstdCompressSync !== 'function') return; // older Node: covered by the error message
+  const plain = codexSession('aaaaaaaa-0000-0000-0000-0000000000zz', { testOutput: 'Process exited with code 0' });
+  const zst = plain + '.zst';
+  fs.writeFileSync(zst, zlib.zstdCompressSync(fs.readFileSync(plain)));
+  fs.unlinkSync(plain);
+  const s = finalize([parseCodex(zst)]);
+  assert.equal(s.agent, 'codex');
+  assert.equal(verdicts(s).tests_pass, 'backed');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-zst-'));
+  process.env.TRUELIFT_DATA = path.join(root, 'data');
+  fs.mkdirSync(path.join(root, 'codex', 'sessions', '2026', '05', '02'), { recursive: true });
+  fs.copyFileSync(zst, path.join(root, 'codex', 'sessions', '2026', '05', '02', path.basename(zst)));
+  const r = scanAll(path.join(root, 'none'), { codexRoot: path.join(root, 'codex'), geminiRoot: path.join(root, 'none') });
+  assert.equal(r.files, 1);
+  assert.equal(r.ok, 1);
+  delete process.env.TRUELIFT_DATA;
+});
+
+test('a session stored both plain and compressed is counted once', async () => {
+  const zlib = await import('node:zlib');
+  if (typeof zlib.zstdCompressSync !== 'function') return;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-dup-'));
+  const dir = path.join(root, 'codex', 'sessions', '2026', '05', '03');
+  fs.mkdirSync(dir, { recursive: true });
+  const src = codexSession('aaaaaaaa-0000-0000-0000-0000000000dd', { testOutput: 'Process exited with code 0' });
+  fs.copyFileSync(src, path.join(dir, path.basename(src)));
+  fs.writeFileSync(path.join(dir, path.basename(src) + '.zst'), zlib.zstdCompressSync(fs.readFileSync(src)));
+  const r = scanAll(path.join(root, 'none'), { codexRoot: path.join(root, 'codex'), geminiRoot: path.join(root, 'none') });
+  assert.equal(r.files, 1);
+});
